@@ -121,18 +121,18 @@ tasks.configureEach { task ->
 }
 
 android {
-    ndkVersion "30.0.16248370"
+    ndkVersion "27.0.12077973"
 
     compileSdk 37
 
     namespace 'com.limelight'
 
     defaultConfig {
-        minSdk 21
+        minSdk 30
         targetSdk 36
 
-        versionName "12.2"
-        versionCode = 315
+        versionName "0.1.0"
+        versionCode = 1
 
         // Generate native debug symbols to allow Google Play to symbolicate our native crashes
         ndk.debugSymbolLevel = 'FULL'
@@ -146,22 +146,6 @@ android {
     }
 
     productFlavors {
-        root {
-            // Android O has native mouse capture, so don't show the rooted
-            // version to devices running O on the Play Store.
-            maxSdk 25
-
-            externalNativeBuild {
-                ndkBuild {
-                    arguments "PRODUCT_FLAVOR=root"
-                }
-            }
-
-            applicationId "com.limelight.root"
-            dimension "root"
-            buildConfigField "boolean", "ROOT_BUILD", "true"
-        }
-
         nonRoot {
             externalNativeBuild {
                 ndkBuild {
@@ -169,7 +153,7 @@ android {
                 }
             }
 
-            applicationId "com.limelight"
+            applicationId "com.folddesk.client"
             dimension "root"
             buildConfigField "boolean", "ROOT_BUILD", "false"
         }
@@ -204,7 +188,7 @@ android {
     buildTypes {
         debug {
             applicationIdSuffix ".debug"
-            resValue "string", "app_label", "Moonlight (Debug)"
+            resValue "string", "app_label", "FoldDesk (시험용)"
             resValue "string", "app_label_root", "Moonlight (Root Debug)"
         }
         release {
@@ -238,8 +222,7 @@ android {
             // is to please change the applicationId before you publish.
             //
             // TL;DR: Leave the following line alone!
-            applicationIdSuffix ".unofficial"
-            resValue "string", "app_label", "Moonlight"
+            resValue "string", "app_label", "FoldDesk"
             resValue "string", "app_label_root", "Moonlight (Root)"
 
             minifyEnabled true
@@ -259,6 +242,8 @@ dependencies {
     implementation 'com.squareup.okhttp3:okhttp:5.5.1'
     implementation 'org.jmdns:jmdns:3.6.5'
     implementation 'com.github.cgutman:ShieldControllerExtensions:1.0.1'
+
+    testImplementation 'junit:junit:4.13.2'
 
     coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.5'
 }
