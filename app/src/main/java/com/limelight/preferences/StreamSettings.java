@@ -613,6 +613,10 @@ public class StreamSettings extends Activity {
 
             // Add a listener to the FPS and resolution preference
             // so the bitrate can be auto-adjusted
+            // With automatic resolution, the bitrate is controlled by the quality button while streaming
+            findPreference(PreferenceConfiguration.BITRATE_PREF_STRING).setEnabled(!PreferenceConfiguration.RES_AUTO.equals(
+                    ((ListPreference)findPreference(PreferenceConfiguration.RESOLUTION_PREF_STRING)).getValue()));
+
             findPreference(PreferenceConfiguration.RESOLUTION_PREF_STRING).setOnPreferenceChangeListener(new Preference.OnPreferenceChangeListener() {
                 @Override
                 public boolean onPreferenceChange(Preference preference, Object newValue) {
@@ -640,6 +644,7 @@ public class StreamSettings extends Activity {
 
                     // Write the new bitrate value
                     resetBitrateToDefault(prefs, valueStr, null);
+                    findPreference(PreferenceConfiguration.BITRATE_PREF_STRING).setEnabled(!PreferenceConfiguration.RES_AUTO.equals(valueStr));
 
                     // Allow the original preference change to take place
                     return true;

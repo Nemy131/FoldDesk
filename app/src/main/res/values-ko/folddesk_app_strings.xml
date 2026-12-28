@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="resolution_auto">화면에 맞춤 (권장)</string>
+    <string name="fd_restart_reconnecting">화면에 맞추는 중…</string>
+    <string name="fd_quality_auto">화질: 자동</string>
+    <string name="fd_quality_high">화질: 고화질</string>
+    <string name="fd_quality_saver">화질: 데이터 절약</string>
+    <string name="fd_mode_touch">직접 터치</string>
+    <string name="fd_mode_trackpad">트랙패드</string>
+    <string name="fd_fold_tip_title">접어도 계속 사용하기</string>
+    <string name="fd_fold_tip_msg">폰을 접어도 연결을 이어서 쓰려면 설정 > 디스플레이 > 커버 화면에서 앱 계속 사용에서 FoldDesk를 켜 주세요.</string>
+</resources>

@@ -2,13 +2,17 @@ package com.limelight.ui;
 
 import android.annotation.TargetApi;
 import android.content.Context;
+import android.os.Build;
 import android.util.AttributeSet;
 import android.view.KeyEvent;
 import android.view.SurfaceView;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
 
 public class StreamView extends SurfaceView {
     private double desiredAspectRatio;
     private InputCallbacks inputCallbacks;
+    private TextInputProvider textInputProvider;
 
     public void setDesiredAspectRatio(double aspectRatio) {
         this.desiredAspectRatio = aspectRatio;
@@ -16,6 +20,25 @@ public class StreamView extends SurfaceView {
 
     public void setInputCallbacks(InputCallbacks callbacks) {
         this.inputCallbacks = callbacks;
+    }
+
+    public void setTextInputProvider(TextInputProvider provider) {
+        this.textInputProvider = provider;
+
+        // We look like a text editor, but the pen must control the PC rather than write text
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            setAutoHandwritingEnabled(false);
+        }
+    }
+
+    @Override
+    public boolean onCheckIsTextEditor() {
+        return textInputProvider != null;
+    }
+
+    @Override
+    public InputConnection onCreateInputConnection(EditorInfo outAttrs) {
+        return textInputProvider != null ? textInputProvider.createInputConnection(outAttrs) : null;
     }
 
     public StreamView(Context context) {
@@ -49,10 +72,10 @@ public class StreamView extends SurfaceView {
         int measuredHeight, measuredWidth;
         if (widthSize > heightSize * desiredAspectRatio) {
             measuredHeight = heightSize;
-            measuredWidth = (int)(measuredHeight * desiredAspectRatio);
+            measuredWidth = (int)Math.round(measuredHeight * desiredAspectRatio);
         } else {
             measuredWidth = widthSize;
-            measuredHeight = (int)(measuredWidth / desiredAspectRatio);
+            measuredHeight = (int)Math.round(measuredWidth / desiredAspectRatio);
         }
 
         setMeasuredDimension(measuredWidth, measuredHeight);
@@ -76,6 +99,10 @@ public class StreamView extends SurfaceView {
         }
 
         return super.onKeyPreIme(keyCode, event);
+    }
+
+    public interface TextInputProvider {
+        InputConnection createInputConnection(EditorInfo info);
     }
 
     public interface InputCallbacks {

@@ -1,6 +1,7 @@
 package com.limelight.nvstream;
 
 import android.app.ActivityManager;
+import android.os.SystemClock;
 import android.content.Context;
 import android.net.ConnectivityManager;
 import android.net.IpPrefix;
@@ -46,6 +47,21 @@ public class NvConnection {
     private String uniqueId;
     private ConnectionContext context;
     private static Semaphore connectionAllowed = new Semaphore(1);
+
+    // The host only applies a new display resolution when no session is active, so a new
+    // connection must give the host time to clean up the previous session first.
+    private static final long SETTLE_AFTER_STOP_MS = 1000;
+    // If we abort before the stream starts, the host holds the unclaimed launch session (and
+    // silently drops new ones) until its ping timeout expires.
+    private static final long SETTLE_AFTER_ABORT_MS = 10500;
+    private static volatile long earliestNextStart = 0;
+
+    // Guarded by this
+    private boolean stopRequested;
+    private boolean holdsPermit;
+    private Thread startThread;
+    // Guarded by MoonBridge.class
+    private boolean nativeActive;
     private final boolean isMonkey;
     private final Context appContext;
 
@@ -92,19 +108,80 @@ public class NvConnection {
         return new SecureRandom().nextInt();
     }
 
+    // Safe to call at any time and more than once. It never affects another NvConnection.
     public void stop() {
-        // Interrupt any pending connection. This is thread-safe.
-        MoonBridge.interruptConnection();
+        synchronized (this) {
+            stopRequested = true;
+
+            if (holdsPermit) {
+                // Interrupt our pending connection. This is thread-safe.
+                MoonBridge.interruptConnection();
+            }
+            else if (startThread != null) {
+                // We're still waiting for our turn
+                startThread.interrupt();
+            }
+        }
 
         // Moonlight-core is not thread-safe with respect to connection start and stop, so
         // we must not invoke that functionality in parallel.
+        boolean stopped = false;
         synchronized (MoonBridge.class) {
-            MoonBridge.stopConnection();
-            MoonBridge.cleanupBridge();
+            if (nativeActive) {
+                MoonBridge.stopConnection();
+                MoonBridge.cleanupBridge();
+                nativeActive = false;
+                stopped = true;
+            }
         }
 
-        // Now a pending connection can be processed
+        if (stopped) {
+            // Now a pending connection can be processed
+            releasePermit(SETTLE_AFTER_STOP_MS);
+        }
+    }
+
+    private synchronized boolean isStopRequested() {
+        return stopRequested;
+    }
+
+    private void releasePermit(long settleTimeMs) {
+        synchronized (this) {
+            if (!holdsPermit) {
+                return;
+            }
+            holdsPermit = false;
+        }
+        earliestNextStart = SystemClock.elapsedRealtime() + settleTimeMs;
         connectionAllowed.release();
+    }
+
+    // Returns false if we were stopped while waiting
+    private boolean acquirePermit() {
+        boolean acquired = false;
+        try {
+            connectionAllowed.acquire();
+            acquired = true;
+
+            long delay;
+            while ((delay = earliestNextStart - SystemClock.elapsedRealtime()) > 0) {
+                Thread.sleep(delay);
+            }
+        } catch (InterruptedException e) {
+            if (acquired) {
+                connectionAllowed.release();
+            }
+            return false;
+        }
+
+        synchronized (this) {
+            if (stopRequested) {
+                connectionAllowed.release();
+                return false;
+            }
+            holdsPermit = true;
+            return true;
+        }
     }
 
     private InetAddress resolveServerAddress() throws IOException {
@@ -387,7 +464,7 @@ public class NvConnection {
 
     public void start(final AudioRenderer audioRenderer, final VideoDecoderRenderer videoDecoderRenderer, final NvConnectionListener connectionListener)
     {
-        new Thread(new Runnable() {
+        Thread thread = new Thread(new Runnable() {
             public void run() {
                 context.connListener = connectionListener;
                 context.videoCapabilities = videoDecoderRenderer.getCapabilities();
@@ -396,19 +473,37 @@ public class NvConnection {
 
                 context.connListener.stageStarting(appName);
 
+                // Acquire the connection semaphore to ensure we only have one connection going
+                // at once. This must happen before we talk to the host, because it won't change
+                // the display resolution until our previous session is gone.
+                if (!acquirePermit()) {
+                    return;
+                }
+
                 try {
                     if (!startApp()) {
-                        context.connListener.stageFailed(appName, 0, 0);
+                        releasePermit(SETTLE_AFTER_STOP_MS);
+                        if (!isStopRequested()) {
+                            context.connListener.stageFailed(appName, 0, 0);
+                        }
                         return;
                     }
                     context.connListener.stageComplete(appName);
                 } catch (HostHttpResponseException e) {
                     e.printStackTrace();
+                    releasePermit(SETTLE_AFTER_STOP_MS);
+                    if (isStopRequested()) {
+                        return;
+                    }
                     context.connListener.displayMessage(e.getMessage());
                     context.connListener.stageFailed(appName, 0, e.getErrorCode());
                     return;
                 } catch (XmlPullParserException | IOException e) {
                     e.printStackTrace();
+                    releasePermit(SETTLE_AFTER_STOP_MS);
+                    if (isStopRequested()) {
+                        return;
+                    }
                     context.connListener.displayMessage(e.getMessage());
                     context.connListener.stageFailed(appName, MoonBridge.ML_PORT_FLAG_TCP_47984 | MoonBridge.ML_PORT_FLAG_TCP_47989, 0);
                     return;
@@ -417,19 +512,14 @@ public class NvConnection {
                 ByteBuffer ib = ByteBuffer.allocate(16);
                 ib.putInt(context.riKeyId);
 
-                // Acquire the connection semaphore to ensure we only have one
-                // connection going at once.
-                try {
-                    connectionAllowed.acquire();
-                } catch (InterruptedException e) {
-                    context.connListener.displayMessage(e.getMessage());
-                    context.connListener.stageFailed(appName, 0, 0);
-                    return;
-                }
-
                 // Moonlight-core is not thread-safe with respect to connection start and stop, so
                 // we must not invoke that functionality in parallel.
                 synchronized (MoonBridge.class) {
+                    if (isStopRequested()) {
+                        releasePermit(SETTLE_AFTER_ABORT_MS);
+                        return;
+                    }
+
                     MoonBridge.setupBridge(videoDecoderRenderer, audioRenderer, connectionListener);
                     int ret = MoonBridge.startConnection(context.serverAddress.address,
                             context.serverAppVersion, context.serverGfeVersion, context.rtspSessionUrl,
@@ -448,12 +538,20 @@ public class NvConnection {
                         // LiStartConnection() failed, so the caller is not expected
                         // to stop the connection themselves. We need to release their
                         // semaphore count for them.
-                        connectionAllowed.release();
+                        releasePermit(isStopRequested() ? SETTLE_AFTER_ABORT_MS : SETTLE_AFTER_STOP_MS);
                         return;
                     }
+                    nativeActive = true;
                 }
             }
-        }).start();
+        });
+        synchronized (this) {
+            if (stopRequested) {
+                return;
+            }
+            startThread = thread;
+        }
+        thread.start();
     }
     
     public void sendMouseMove(final short deltaX, final short deltaY)

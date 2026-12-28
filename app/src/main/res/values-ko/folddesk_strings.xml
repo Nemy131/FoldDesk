@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Stream toolbar -->
+    <string name="fd_tb_keyboard">키보드 열기 또는 닫기</string>
+    <string name="fd_tb_hangul">한/영</string>
+    <string name="fd_tb_hangul_desc">PC 한글·영문 전환</string>
+    <string name="fd_tb_del_desc">삭제 키</string>
+    <string name="fd_tb_left">왼쪽 화살표</string>
+    <string name="fd_tb_down">아래쪽 화살표</string>
+    <string name="fd_tb_up">위쪽 화살표</string>
+    <string name="fd_tb_right">오른쪽 화살표</string>
+    <string name="fd_tb_copy">복사</string>
+    <string name="fd_tb_copy_desc">PC에서 복사</string>
+    <string name="fd_tb_paste">붙여넣기</string>
+    <string name="fd_tb_paste_desc">PC에서 붙여넣기</string>
+    <string name="fd_tb_undo">실행 취소</string>
+    <string name="fd_tb_undo_desc">PC에서 실행 취소</string>
+    <string name="fd_tb_alt_tab_desc">창 전환</string>
+    <string name="fd_tb_task_view">작업 보기</string>
+    <string name="fd_tb_direct">직접 터치</string>
+    <string name="fd_tb_direct_desc">입력 방식: 직접 터치</string>
+    <string name="fd_tb_trackpad">트랙패드</string>
+    <string name="fd_tb_trackpad_desc">입력 방식: 트랙패드</string>
+    <string name="fd_tb_zoom_reset">확대 초기화</string>
+    <string name="fd_tb_zoom_reset_desc">확대를 풀고 화면에 맞추기</string>
+    <string name="fd_tb_quality">화질</string>
+    <string name="fd_tb_quality_value">화질: %1$s</string>
+    <string name="fd_tb_refit">화면 다시 맞추기</string>
+    <string name="fd_tb_refit_desc">다시 접속해 이 화면에 맞추기</string>
+    <string name="fd_tb_disconnect">연결 끊기</string>
+    <string name="fd_tb_expand">도구 막대 열기</string>
+    <string name="fd_tb_collapse">도구 막대 접기</string>
+    <string name="fd_tb_on">켜짐</string>
+    <string name="fd_tb_off">꺼짐</string>
+</resources>

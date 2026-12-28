@@ -1,17 +1,24 @@
 package com.limelight;
 
 
+import com.limelight.folddesk.GestureController;
+import com.limelight.folddesk.RemoteInputConnection;
+import com.limelight.folddesk.StreamSizing;
+import com.limelight.folddesk.StreamToolbar;
+import com.limelight.folddesk.ViewportTransform;
+import android.os.Looper;
+import android.preference.PreferenceManager;
+import android.view.ViewGroup;
+import android.view.WindowInsets;
+import android.view.inputmethod.EditorInfo;
 import com.limelight.binding.PlatformBinding;
 import com.limelight.binding.audio.AndroidAudioRenderer;
 import com.limelight.binding.input.ControllerHandler;
 import com.limelight.binding.input.KeyboardTranslator;
 import com.limelight.binding.input.capture.InputCaptureManager;
 import com.limelight.binding.input.capture.InputCaptureProvider;
-import com.limelight.binding.input.touch.AbsoluteTouchContext;
-import com.limelight.binding.input.touch.RelativeTouchContext;
 import com.limelight.binding.input.driver.UsbDriverService;
 import com.limelight.binding.input.evdev.EvdevListener;
-import com.limelight.binding.input.touch.TouchContext;
 import com.limelight.binding.input.virtual_controller.VirtualController;
 import com.limelight.binding.video.CrashListener;
 import com.limelight.binding.video.MediaCodecDecoderRenderer;
@@ -95,20 +102,38 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         PerfOverlayListener, UsbDriverService.UsbDriverStateListener, View.OnKeyListener {
     private int lastButtonState = 0;
 
-    // Only 2 touches are supported
-    private final TouchContext[] touchContextMap = new TouchContext[2];
-    private long threeFingerDownTime = 0;
+    private static final String PREF_QUALITY = "folddesk_quality";
+    private static final int QUALITY_AUTO = 0;
+    private static final int QUALITY_HIGH = 1;
+    private static final int QUALITY_SAVER = 2;
+    private static final int METERED_BITRATE_KBPS = 15000;
+    private static final int SAVER_BITRATE_KBPS = 10000;
 
-    private static final int REFERENCE_HORIZ_RES = 1280;
-    private static final int REFERENCE_VERT_RES = 720;
+    private static final int RESIZE_SETTLE_MS = 600;
+    private static final int QUALITY_SETTLE_MS = 1500;
+    // Finger travel for one mouse wheel notch
+    private static final float SCROLL_NOTCH_DP = 40;
+    private static final int WHEEL_DELTA = 120;
+    private static final int MIN_SCROLL_STEP = 20;
+
+    private final ViewportTransform viewport = new ViewportTransform();
+    private GestureController gestures;
+    private StreamToolbar toolbar;
+    private RemoteInputConnection textInput;
+    private View backgroundTouchView;
+    private final Handler uiHandler = new Handler(Looper.getMainLooper());
+    private float scrollRemainderX, scrollRemainderY;
+    private boolean clearingModifiers;
+    private boolean winModifierUsed;
+    // The stream was cut because we went to the background, so reconnect when we come back
+    private boolean reconnectOnResume;
+    private boolean restarting;
 
     private static final int STYLUS_DOWN_DEAD_ZONE_DELAY = 100;
     private static final int STYLUS_DOWN_DEAD_ZONE_RADIUS = 20;
 
     private static final int STYLUS_UP_DEAD_ZONE_DELAY = 150;
     private static final int STYLUS_UP_DEAD_ZONE_RADIUS = 50;
-
-    private static final int THREE_FINGER_TAP_THRESHOLD = 300;
 
     private ControllerHandler controllerHandler;
     private KeyboardTranslator keyboardTranslator;
@@ -220,11 +245,18 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         // Read the stream preferences
         prefConfig = PreferenceConfiguration.readPreferences(this);
         tombstonePrefs = Game.this.getSharedPreferences("DecoderTombstone", 0);
+        if (prefConfig.autoResolution) {
+            int[] size = chooseStreamSize();
+            prefConfig.width = size[0];
+            prefConfig.height = size[1];
+            prefConfig.bitrate = chooseBitrate();
+            LimeLog.info("Fitting stream to window: " + size[0] + "x" + size[1] + " @ " + prefConfig.bitrate + " kbps");
+        }
 
         // Enter landscape unless we're on a square screen
         setPreferredOrientationForCurrentDisplay();
 
-        if (prefConfig.stretchVideo || shouldIgnoreInsetsForResolution(prefConfig.width, prefConfig.height)) {
+        if (prefConfig.autoResolution || prefConfig.stretchVideo || shouldIgnoreInsetsForResolution(prefConfig.width, prefConfig.height)) {
             // Allow the activity to layout under notches if the fill-screen option
             // was turned on by the user or it's a full-screen native resolution
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -242,13 +274,15 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         streamView.setOnGenericMotionListener(this);
         streamView.setOnKeyListener(this);
         streamView.setInputCallbacks(this);
+        streamView.setTextInputProvider(this::createTextInput);
 
         // Listen for touch events on the background touch view to enable trackpad mode
         // to work on areas outside of the StreamView itself. We use a separate View
         // for this rather than just handling it at the Activity level, because that
         // allows proper touch splitting, which the OSC relies upon.
-        View backgroundTouchView = findViewById(R.id.backgroundTouchView);
+        backgroundTouchView = findViewById(R.id.backgroundTouchView);
         backgroundTouchView.setOnTouchListener(this);
+        setupFoldDeskUi();
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             // Request unbuffered input event dispatching for all input classes we handle here.
@@ -495,18 +529,6 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         InputManager inputManager = (InputManager) getSystemService(Context.INPUT_SERVICE);
         inputManager.registerInputDeviceListener(keyboardTranslator, null);
 
-        // Initialize touch contexts
-        for (int i = 0; i < touchContextMap.length; i++) {
-            if (!prefConfig.touchscreenTrackpad) {
-                touchContextMap[i] = new AbsoluteTouchContext(conn, i, streamView);
-            }
-            else {
-                touchContextMap[i] = new RelativeTouchContext(conn, i,
-                        REFERENCE_HORIZ_RES, REFERENCE_VERT_RES,
-                        streamView, prefConfig);
-            }
-        }
-
         if (prefConfig.onscreenController) {
             // create virtual onscreen controller
             virtualController = new VirtualController(controllerHandler,
@@ -539,6 +561,12 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     }
 
     private void setPreferredOrientationForCurrentDisplay() {
+        if (prefConfig.autoResolution) {
+            // The stream follows our window, so any orientation is fine
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_FULL_USER);
+            return;
+        }
+
         Display display = UiHelper.getDisplay(this);
 
         // For semi-square displays, we use more complex logic to determine which orientation to use (if any)
@@ -973,7 +1001,15 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             }
         }
 
-        if (prefConfig.stretchVideo || aspectRatioMatch) {
+        if (prefConfig.autoResolution) {
+            // Avoid any scaling if the stream exactly matches our window
+            Rect window = getWindowManager().getCurrentWindowMetrics().getBounds();
+            streamView.getHolder().setFixedSize(prefConfig.width, prefConfig.height);
+            if (window.width() != prefConfig.width || window.height() != prefConfig.height) {
+                streamView.setDesiredAspectRatio((double)prefConfig.width / (double)prefConfig.height);
+            }
+        }
+        else if (prefConfig.stretchVideo || aspectRatioMatch) {
             // Set the surface to the size of the video
             streamView.getHolder().setFixedSize(prefConfig.width, prefConfig.height);
         }
@@ -1113,13 +1149,17 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             virtualController.hide();
         }
 
+        boolean interrupted = attemptedConnection && !displayedFailureDialog && !isFinishing();
+        uiHandler.removeCallbacks(checkWindowSize);
+        uiHandler.removeCallbacks(restartForQuality);
+
         if (conn != null) {
             int videoFormat = decoderRenderer.getActiveVideoFormat();
 
             displayedFailureDialog = true;
             stopConnection();
 
-            if (prefConfig.enableLatencyToast) {
+            if (prefConfig.enableLatencyToast && isFinishing()) {
                 int averageEndToEndLat = decoderRenderer.getAverageEndToEndLatency();
                 int averageDecoderLat = decoderRenderer.getAverageDecoderLatency();
                 String message = null;
@@ -1171,7 +1211,452 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             }
         }
 
-        finish();
+        if (isChangingConfigurations()) {
+            // recreate() will start a new stream
+            return;
+        }
+
+        if (interrupted) {
+            // The screen turned off, the phone was folded, or the user went to another app.
+            // We'll pick up where we left off when we become visible again.
+            reconnectOnResume = true;
+        }
+        else {
+            finish();
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+
+        if (reconnectOnResume) {
+            uiHandler.post(this::restartStream);
+        }
+    }
+
+    // Reconnects using the current window size and settings
+    private void restartStream() {
+        if (restarting || isFinishing() || isDestroyed()) {
+            return;
+        }
+        restarting = true;
+        displayedFailureDialog = true;
+        stopConnection();
+        recreate();
+    }
+
+    private final Runnable restartForQuality = this::restartStream;
+
+    private int[] chooseStreamSize() {
+        Rect window = getWindowManager().getCurrentWindowMetrics().getBounds();
+        return StreamSizing.choose(window.width(), window.height());
+    }
+
+    private int getQuality() {
+        return PreferenceManager.getDefaultSharedPreferences(this).getInt(PREF_QUALITY, QUALITY_AUTO);
+    }
+
+    private int chooseBitrate() {
+        // The defaults are tuned for games. Text needs more to stay sharp.
+        int sharpBitrate = PreferenceConfiguration.getDefaultBitrate(prefConfig.width, prefConfig.height, prefConfig.fps) * 3 / 2;
+        switch (getQuality()) {
+            case QUALITY_HIGH:
+                return sharpBitrate;
+            case QUALITY_SAVER:
+                return SAVER_BITRATE_KBPS;
+            default:
+                ConnectivityManager connMgr = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+                return connMgr.isActiveNetworkMetered() ? METERED_BITRATE_KBPS : sharpBitrate;
+        }
+    }
+
+    // Follows folding, unfolding, rotation and split-screen changes
+    private final Runnable checkWindowSize = new Runnable() {
+        @Override
+        public void run() {
+            // If we're still connecting, connectionStarted() will check again
+            if (!prefConfig.autoResolution || !connected || isInPictureInPictureMode()) {
+                return;
+            }
+
+            int[] size = chooseStreamSize();
+            if (size[0] != prefConfig.width || size[1] != prefConfig.height) {
+                LimeLog.info("Window changed, switching stream to " + size[0] + "x" + size[1]);
+                displayTransientMessage(getResources().getString(R.string.fd_restart_reconnecting));
+                restartStream();
+            }
+        }
+    };
+
+    private void scheduleWindowSizeCheck() {
+        uiHandler.removeCallbacks(checkWindowSize);
+        uiHandler.postDelayed(checkWindowSize, RESIZE_SETTLE_MS);
+    }
+
+    private void applyViewportTransform() {
+        streamView.setPivotX(0);
+        streamView.setPivotY(0);
+        streamView.setScaleX(viewport.getScale());
+        streamView.setScaleY(viewport.getScale());
+        streamView.setTranslationX(viewport.getTranslationX());
+        streamView.setTranslationY(viewport.getTranslationY());
+    }
+
+    private void setupFoldDeskUi() {
+        gestures = new GestureController(viewport, gestureOutput, getResources().getDisplayMetrics().density);
+        gestures.setTrackpadMode(prefConfig.touchscreenTrackpad);
+
+        toolbar = new StreamToolbar(this, toolbarListener);
+        toolbar.setTrackpadMode(prefConfig.touchscreenTrackpad);
+        toolbar.setQualityLabel(getQualityLabel());
+        ((ViewGroup)streamView.getParent()).addView(toolbar, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        View.OnLayoutChangeListener layoutListener = (v, l, t, r, b, oldL, oldT, oldR, oldB) -> {
+            if (l == oldL && t == oldT && r == oldR && b == oldB) {
+                return;
+            }
+            viewport.setViewport(backgroundTouchView.getWidth(), backgroundTouchView.getHeight());
+            viewport.setContent(streamView.getLeft(), streamView.getTop(), streamView.getWidth(), streamView.getHeight());
+            applyViewportTransform();
+            if (v == backgroundTouchView) {
+                scheduleWindowSizeCheck();
+            }
+        };
+        backgroundTouchView.addOnLayoutChangeListener(layoutListener);
+        streamView.addOnLayoutChangeListener(layoutListener);
+
+        backgroundTouchView.setOnApplyWindowInsetsListener((v, insets) -> {
+            int imeHeight = insets.getInsets(WindowInsets.Type.ime()).bottom;
+            if (imeHeight != (int)viewport.getBottomInset()) {
+                viewport.setBottomInset(imeHeight);
+                toolbar.setBottomInset(imeHeight);
+                if (imeHeight > 0) {
+                    // Keep the text field the user just tapped above the keyboard
+                    viewport.ensureVisible(gestures.getLastContentX(), gestures.getLastContentY(),
+                            SCROLL_NOTCH_DP * getResources().getDisplayMetrics().density);
+                }
+                applyViewportTransform();
+            }
+            return insets;
+        });
+    }
+
+    private final GestureController.Output gestureOutput = new GestureController.Output() {
+        @Override
+        public void moveMouse(float contentX, float contentY) {
+            conn.sendMousePosition((short)contentX, (short)contentY,
+                    (short)viewport.getContentWidth(), (short)viewport.getContentHeight());
+        }
+
+        @Override
+        public void leftDown() {
+            flushTextInput();
+            conn.sendMouseButtonDown(MouseButtonPacket.BUTTON_LEFT);
+        }
+
+        @Override
+        public void leftUp() {
+            conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_LEFT);
+            releaseToolbarModifiers();
+        }
+
+        @Override
+        public void rightClick() {
+            flushTextInput();
+            conn.sendMouseButtonDown(MouseButtonPacket.BUTTON_RIGHT);
+            conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_RIGHT);
+            releaseToolbarModifiers();
+        }
+
+        @Override
+        public void scroll(float dyPx, float dxPx) {
+            float perPx = WHEEL_DELTA / (SCROLL_NOTCH_DP * getResources().getDisplayMetrics().density);
+            scrollRemainderY += dyPx * perPx;
+            scrollRemainderX -= dxPx * perPx;
+            if (Math.abs(scrollRemainderY) >= MIN_SCROLL_STEP) {
+                conn.sendMouseHighResScroll((short)scrollRemainderY);
+                scrollRemainderY -= (short)scrollRemainderY;
+            }
+            if (Math.abs(scrollRemainderX) >= MIN_SCROLL_STEP) {
+                conn.sendMouseHighResHScroll((short)scrollRemainderX);
+                scrollRemainderX -= (short)scrollRemainderX;
+            }
+        }
+
+        @Override
+        public void toggleKeyboard() {
+            Game.this.toggleKeyboard();
+        }
+
+        @Override
+        public void transformChanged() {
+            applyViewportTransform();
+        }
+
+        @Override
+        public void schedule(Runnable r, long delayMs) {
+            uiHandler.postDelayed(r, delayMs);
+        }
+
+        @Override
+        public void cancel(Runnable r) {
+            uiHandler.removeCallbacks(r);
+        }
+    };
+
+    private static final byte KEY_FLAGS_NONE = 0;
+    private static final short VK_BACK = 0x08, VK_TAB = 0x09, VK_RETURN = 0x0D, VK_HANGUL = 0x15, VK_HANJA = 0x19,
+            VK_ESCAPE = 0x1B, VK_LEFT = 0x25, VK_UP = 0x26, VK_RIGHT = 0x27, VK_DOWN = 0x28, VK_DELETE = 0x2E,
+            VK_LWIN = 0x5B, VK_LSHIFT = 0xA0, VK_LCONTROL = 0xA2, VK_LMENU = 0xA4;
+
+    private void sendVk(short vk, boolean down, int modifiers) {
+        conn.sendKeyboardInput((short)((0x80 << 8) | vk), down ? KeyboardPacket.KEY_DOWN : KeyboardPacket.KEY_UP,
+                (byte)modifiers, KEY_FLAGS_NONE);
+    }
+
+    private static short getModifierVk(StreamToolbar.Modifier modifier) {
+        switch (modifier) {
+            case CTRL: return VK_LCONTROL;
+            case ALT: return VK_LMENU;
+            case SHIFT: return VK_LSHIFT;
+            default: return VK_LWIN;
+        }
+    }
+
+    private int getToolbarModifierFlags() {
+        int flags = 0;
+        if (toolbar.isActive(StreamToolbar.Modifier.CTRL)) flags |= KeyboardPacket.MODIFIER_CTRL;
+        if (toolbar.isActive(StreamToolbar.Modifier.ALT)) flags |= KeyboardPacket.MODIFIER_ALT;
+        if (toolbar.isActive(StreamToolbar.Modifier.SHIFT)) flags |= KeyboardPacket.MODIFIER_SHIFT;
+        return flags;
+    }
+
+    // Toolbar modifiers are really held down on the host until the next key or click
+    private void releaseToolbarModifiers() {
+        if (toolbar.hasActiveModifiers()) {
+            clearingModifiers = true;
+            toolbar.clearModifiers();
+            clearingModifiers = false;
+        }
+    }
+
+    // Presses a key together with whatever modifiers are active on the toolbar
+    private void tapKey(short vk, StreamToolbar.Modifier... extraModifiers) {
+        if (!connected) {
+            return;
+        }
+        winModifierUsed = true;
+        int flags = getToolbarModifierFlags();
+        for (StreamToolbar.Modifier modifier : extraModifiers) {
+            sendVk(getModifierVk(modifier), true, flags);
+        }
+        for (StreamToolbar.Modifier modifier : extraModifiers) {
+            switch (modifier) {
+                case CTRL: flags |= KeyboardPacket.MODIFIER_CTRL; break;
+                case ALT: flags |= KeyboardPacket.MODIFIER_ALT; break;
+                case SHIFT: flags |= KeyboardPacket.MODIFIER_SHIFT; break;
+                default: break;
+            }
+        }
+        sendVk(vk, true, flags);
+        sendVk(vk, false, flags);
+        for (int i = extraModifiers.length - 1; i >= 0; i--) {
+            sendVk(getModifierVk(extraModifiers[i]), false, 0);
+        }
+        releaseToolbarModifiers();
+    }
+
+    private String getQualityLabel() {
+        switch (getQuality()) {
+            case QUALITY_HIGH: return getResources().getString(R.string.fd_quality_high);
+            case QUALITY_SAVER: return getResources().getString(R.string.fd_quality_saver);
+            default: return getResources().getString(R.string.fd_quality_auto);
+        }
+    }
+
+    private final StreamToolbar.Listener toolbarListener = new StreamToolbar.Listener() {
+        @Override
+        public void onAction(StreamToolbar.Action action) {
+            if (action == StreamToolbar.Action.DISCONNECT) {
+                finish();
+                return;
+            }
+            if (!connected) {
+                return;
+            }
+            if (action != StreamToolbar.Action.KEYBOARD) {
+                flushTextInput();
+            }
+
+            switch (action) {
+                case KEYBOARD: toggleKeyboard(); break;
+                case ESC: tapKey(VK_ESCAPE); break;
+                case TAB: tapKey(VK_TAB); break;
+                case DEL: tapKey(VK_DELETE); break;
+                case HANGUL: tapKey(VK_HANGUL); break;
+                case UP: tapKey(VK_UP); break;
+                case DOWN: tapKey(VK_DOWN); break;
+                case LEFT: tapKey(VK_LEFT); break;
+                case RIGHT: tapKey(VK_RIGHT); break;
+                case COPY: tapKey((short)'C', StreamToolbar.Modifier.CTRL); break;
+                case PASTE: tapKey((short)'V', StreamToolbar.Modifier.CTRL); break;
+                case UNDO: tapKey((short)'Z', StreamToolbar.Modifier.CTRL); break;
+                case ALT_TAB: tapKey(VK_TAB, StreamToolbar.Modifier.ALT); break;
+                case TASK_VIEW: tapKey(VK_TAB, StreamToolbar.Modifier.WIN); break;
+                case TOUCH_MODE: {
+                    boolean trackpad = !gestures.isTrackpadMode();
+                    gestures.setTrackpadMode(trackpad);
+                    toolbar.setTrackpadMode(trackpad);
+                    PreferenceManager.getDefaultSharedPreferences(Game.this).edit()
+                            .putBoolean(PreferenceConfiguration.TOUCHSCREEN_TRACKPAD_PREF_STRING, trackpad).apply();
+                    displayTransientMessage(getResources().getString(trackpad ? R.string.fd_mode_trackpad : R.string.fd_mode_touch));
+                    break;
+                }
+                case ZOOM_RESET:
+                    viewport.reset();
+                    applyViewportTransform();
+                    break;
+                case QUALITY:
+                    PreferenceManager.getDefaultSharedPreferences(Game.this).edit()
+                            .putInt(PREF_QUALITY, (getQuality() + 1) % 3).apply();
+                    toolbar.setQualityLabel(getQualityLabel());
+                    displayTransientMessage(getQualityLabel());
+                    // Wait in case the user is cycling through the options
+                    uiHandler.removeCallbacks(restartForQuality);
+                    uiHandler.postDelayed(restartForQuality, QUALITY_SETTLE_MS);
+                    break;
+                case REFIT:
+                    restartStream();
+                    break;
+                default:
+                    break;
+            }
+        }
+
+        @Override
+        public void onModifierChanged(StreamToolbar.Modifier modifier, boolean active) {
+            if (!connected) {
+                return;
+            }
+            if (active) {
+                flushTextInput();
+            }
+
+            if (modifier == StreamToolbar.Modifier.WIN) {
+                if (active) {
+                    winModifierUsed = false;
+                }
+                else if (clearingModifiers && !winModifierUsed) {
+                    // Released by a click rather than a key. Mask it to avoid opening the Start menu.
+                    sendVk(VK_LCONTROL, true, 0);
+                    sendVk(VK_LCONTROL, false, 0);
+                }
+            }
+            sendVk(getModifierVk(modifier), active, 0);
+        }
+    };
+
+    private RemoteInputConnection createTextInput(EditorInfo info) {
+        RemoteInputConnection.configure(info);
+        if (textInput != null) {
+            // Don't lose a syllable that is still being composed
+            textInput.flushAndReset();
+            textInput.invalidate();
+        }
+        textInput = new RemoteInputConnection(streamView, textInputHost);
+        return textInput;
+    }
+
+    // Must be called before anything that may move the text cursor on the host
+    private void flushTextInput() {
+        if (textInput != null) {
+            textInput.flushAndReset();
+            textInputHost.requestRestartInput();
+        }
+    }
+
+    private final Runnable restartTextInput = new Runnable() {
+        @Override
+        public void run() {
+            InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+            imm.restartInput(streamView);
+        }
+    };
+
+    private final RemoteInputConnection.Host textInputHost = new RemoteInputConnection.Host() {
+        @Override
+        public void sendBackspaces(int count) {
+            for (int i = 0; connected && i < count; i++) {
+                sendVk(VK_BACK, true, 0);
+                sendVk(VK_BACK, false, 0);
+            }
+        }
+
+        @Override
+        public void sendText(String text) {
+            if (connected) {
+                conn.sendUtf8Text(text);
+            }
+        }
+
+        @Override
+        public void sendKey(short vk, boolean shift) {
+            if (shift) {
+                tapKey(vk, StreamToolbar.Modifier.SHIFT);
+            }
+            else {
+                tapKey(vk);
+            }
+        }
+
+        @Override
+        public void sendEnter() {
+            tapKey(VK_RETURN);
+        }
+
+        @Override
+        public boolean hasActiveModifiers() {
+            return toolbar.hasActiveModifiers();
+        }
+
+        @Override
+        public void onPreviewChanged(String held) {
+            toolbar.setPreview(held);
+        }
+
+        @Override
+        public void requestRestartInput() {
+            uiHandler.removeCallbacks(restartTextInput);
+            uiHandler.post(restartTextInput);
+        }
+
+        @Override
+        public boolean handleKeyEvent(KeyEvent event) {
+            switch (event.getAction()) {
+                case KeyEvent.ACTION_DOWN:
+                    return handleKeyDown(event);
+                case KeyEvent.ACTION_UP:
+                    return handleKeyUp(event);
+                case KeyEvent.ACTION_MULTIPLE:
+                    return handleKeyMultiple(event);
+                default:
+                    return false;
+            }
+        }
+    };
+
+    // Korean keyboards report the Hangul and Hanja keys without an Android key code
+    private short translateKey(KeyEvent event) {
+        if (event.getKeyCode() == KeyEvent.KEYCODE_LANGUAGE_SWITCH ||
+                (event.getKeyCode() == KeyEvent.KEYCODE_UNKNOWN && event.getScanCode() == 122)) {
+            return (short)((0x80 << 8) | VK_HANGUL);
+        }
+        if (event.getKeyCode() == KeyEvent.KEYCODE_UNKNOWN && event.getScanCode() == 123) {
+            return (short)((0x80 << 8) | VK_HANJA);
+        }
+        return keyboardTranslator.translate(event.getKeyCode(), event.getDeviceId());
     }
 
     private void setInputGrabState(boolean grab) {
@@ -1404,7 +1889,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
             // We'll send it as a raw key event if we have a key mapping, otherwise we'll send it
             // as UTF-8 text (if it's a printable character).
-            short translated = keyboardTranslator.translate(event.getKeyCode(), event.getDeviceId());
+            short translated = translateKey(event);
             if (translated == 0) {
                 // Make sure it has a valid Unicode representation and it's not a dead character
                 // (which we don't support). If those are true, we can send it as UTF-8 text.
@@ -1418,6 +1903,12 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                 }
 
                 return false;
+            }
+
+            // This key may move the text cursor
+            if (!KeyEvent.isModifierKey(event.getKeyCode()) && textInput != null) {
+                // Don't restart input here, or the IME may never deliver the matching key up event
+                textInput.flushAndReset();
             }
 
             // Eat repeat down events
@@ -1485,7 +1976,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                 return false;
             }
 
-            short translated = keyboardTranslator.translate(event.getKeyCode(), event.getDeviceId());
+            short translated = translateKey(event);
             if (translated == 0) {
                 // If we sent this event as UTF-8 on key down, also report that it was handled
                 // when we get the key up event for it.
@@ -1495,6 +1986,11 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
             conn.sendKeyboardInput(translated, KeyboardPacket.KEY_UP, getModifierState(event),
                     keyboardTranslator.hasNormalizedMapping(event.getKeyCode(), event.getDeviceId()) ? 0 : MoonBridge.SS_KBE_FLAG_NON_NORMALIZED);
+
+            if (!KeyEvent.isModifierKey(event.getKeyCode())) {
+                winModifierUsed = true;
+                releaseToolbarModifiers();
+            }
         }
 
         return true;
@@ -1522,21 +2018,19 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         return true;
     }
 
-    private TouchContext getTouchContext(int actionIndex)
-    {
-        if (actionIndex < touchContextMap.length) {
-            return touchContextMap[actionIndex];
-        }
-        else {
-            return null;
-        }
-    }
-
     @Override
     public void toggleKeyboard() {
         LimeLog.info("Toggling keyboard overlay");
         InputMethodManager inputManager = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
-        inputManager.toggleSoftInput(0, 0);
+        WindowInsets insets = streamView.getRootWindowInsets();
+        if (insets != null && insets.isVisible(WindowInsets.Type.ime())) {
+            flushTextInput();
+            inputManager.hideSoftInputFromWindow(streamView.getWindowToken(), 0);
+        }
+        else {
+            streamView.requestFocus();
+            inputManager.showSoftInput(streamView, 0);
+        }
     }
 
     private byte getLiTouchTypeFromEvent(MotionEvent event) {
@@ -1584,11 +2078,11 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         float normalizedX = event.getX(pointerIndex);
         float normalizedY = event.getY(pointerIndex);
 
-        // For the containing background view, we must subtract the origin
-        // of the StreamView to get video-relative coordinates.
+        // Events for the StreamView itself are already video-relative, because Android
+        // applies the inverse of the zoom for us. The background view is not zoomed.
         if (view != streamView) {
-            normalizedX -= streamView.getX();
-            normalizedY -= streamView.getY();
+            normalizedX = viewport.toContentX(normalizedX);
+            normalizedY = viewport.toContentY(normalizedY);
         }
 
         normalizedX = Math.max(normalizedX, 0.0f);
@@ -1987,18 +2481,22 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
                 // Handle stylus presses
                 if (event.getPointerCount() == 1 && event.getActionIndex() == 0) {
+                    // Must be in the same coordinate space as updateMousePosition()
+                    float contentX = view == streamView ? event.getX(0) : viewport.toContentX(event.getX(0));
+                    float contentY = view == streamView ? event.getY(0) : viewport.toContentY(event.getY(0));
+
                     if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
                         if (event.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS) {
                             lastAbsTouchDownTime = event.getEventTime();
-                            lastAbsTouchDownX = event.getX(0);
-                            lastAbsTouchDownY = event.getY(0);
+                            lastAbsTouchDownX = contentX;
+                            lastAbsTouchDownY = contentY;
 
                             // Stylus is left click
                             conn.sendMouseButtonDown(MouseButtonPacket.BUTTON_LEFT);
                         } else if (event.getToolType(0) == MotionEvent.TOOL_TYPE_ERASER) {
                             lastAbsTouchDownTime = event.getEventTime();
-                            lastAbsTouchDownX = event.getX(0);
-                            lastAbsTouchDownY = event.getY(0);
+                            lastAbsTouchDownX = contentX;
+                            lastAbsTouchDownY = contentY;
 
                             // Eraser is right click
                             conn.sendMouseButtonDown(MouseButtonPacket.BUTTON_RIGHT);
@@ -2007,15 +2505,15 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                     else if (event.getActionMasked() == MotionEvent.ACTION_UP || event.getActionMasked() == MotionEvent.ACTION_CANCEL) {
                         if (event.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS) {
                             lastAbsTouchUpTime = event.getEventTime();
-                            lastAbsTouchUpX = event.getX(0);
-                            lastAbsTouchUpY = event.getY(0);
+                            lastAbsTouchUpX = contentX;
+                            lastAbsTouchUpY = contentY;
 
                             // Stylus is left click
                             conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_LEFT);
                         } else if (event.getToolType(0) == MotionEvent.TOOL_TYPE_ERASER) {
                             lastAbsTouchUpTime = event.getEventTime();
-                            lastAbsTouchUpX = event.getX(0);
-                            lastAbsTouchUpY = event.getY(0);
+                            lastAbsTouchUpX = contentX;
+                            lastAbsTouchUpY = contentY;
 
                             // Eraser is right click
                             conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_RIGHT);
@@ -2035,128 +2533,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                     return true;
                 }
 
-                // If this is the parent view, we'll offset our coordinates to appear as if they
-                // are relative to the StreamView like our StreamView touch events are.
-                float xOffset, yOffset;
-                if (view != streamView && !prefConfig.touchscreenTrackpad) {
-                    xOffset = -streamView.getX();
-                    yOffset = -streamView.getY();
-                }
-                else {
-                    xOffset = 0.f;
-                    yOffset = 0.f;
-                }
-
-                int actionIndex = event.getActionIndex();
-
-                int eventX = (int)(event.getX(actionIndex) + xOffset);
-                int eventY = (int)(event.getY(actionIndex) + yOffset);
-
-                // Special handling for 3 finger gesture
-                if (event.getActionMasked() == MotionEvent.ACTION_POINTER_DOWN &&
-                        event.getPointerCount() == 3) {
-                    // Three fingers down
-                    threeFingerDownTime = event.getEventTime();
-
-                    // Cancel the first and second touches to avoid
-                    // erroneous events
-                    for (TouchContext aTouchContext : touchContextMap) {
-                        aTouchContext.cancelTouch();
-                    }
-
-                    return true;
-                }
-
-                // TODO: Re-enable native touch when have a better solution for handling
-                // cancelled touches from Android gestures and 3 finger taps to activate
-                // the software keyboard.
-                /*if (!prefConfig.touchscreenTrackpad && trySendTouchEvent(view, event)) {
-                    // If this host supports touch events and absolute touch is enabled,
-                    // send it directly as a touch event.
-                    return true;
-                }*/
-
-                TouchContext context = getTouchContext(actionIndex);
-                if (context == null) {
-                    return false;
-                }
-
-                switch (event.getActionMasked())
-                {
-                case MotionEvent.ACTION_POINTER_DOWN:
-                case MotionEvent.ACTION_DOWN:
-                    for (TouchContext touchContext : touchContextMap) {
-                        touchContext.setPointerCount(event.getPointerCount());
-                    }
-                    context.touchDownEvent(eventX, eventY, event.getEventTime(), true);
-                    break;
-                case MotionEvent.ACTION_POINTER_UP:
-                case MotionEvent.ACTION_UP:
-                    if (event.getPointerCount() == 1 &&
-                            (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || (event.getFlags() & MotionEvent.FLAG_CANCELED) == 0)) {
-                        // All fingers up
-                        if (event.getEventTime() - threeFingerDownTime < THREE_FINGER_TAP_THRESHOLD) {
-                            // This is a 3 finger tap to bring up the keyboard
-                            toggleKeyboard();
-                            return true;
-                        }
-                    }
-
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && (event.getFlags() & MotionEvent.FLAG_CANCELED) != 0) {
-                        context.cancelTouch();
-                    }
-                    else {
-                        context.touchUpEvent(eventX, eventY, event.getEventTime());
-                    }
-
-                    for (TouchContext touchContext : touchContextMap) {
-                        touchContext.setPointerCount(event.getPointerCount() - 1);
-                    }
-                    if (actionIndex == 0 && event.getPointerCount() > 1 && !context.isCancelled()) {
-                        // The original secondary touch now becomes primary
-                        context.touchDownEvent(
-                                (int)(event.getX(1) + xOffset),
-                                (int)(event.getY(1) + yOffset),
-                                event.getEventTime(), false);
-                    }
-                    break;
-                case MotionEvent.ACTION_MOVE:
-                    // ACTION_MOVE is special because it always has actionIndex == 0
-                    // We'll call the move handlers for all indexes manually
-
-                    // First process the historical events
-                    for (int i = 0; i < event.getHistorySize(); i++) {
-                        for (TouchContext aTouchContextMap : touchContextMap) {
-                            if (aTouchContextMap.getActionIndex() < event.getPointerCount())
-                            {
-                                aTouchContextMap.touchMoveEvent(
-                                        (int)(event.getHistoricalX(aTouchContextMap.getActionIndex(), i) + xOffset),
-                                        (int)(event.getHistoricalY(aTouchContextMap.getActionIndex(), i) + yOffset),
-                                        event.getHistoricalEventTime(i));
-                            }
-                        }
-                    }
-
-                    // Now process the current values
-                    for (TouchContext aTouchContextMap : touchContextMap) {
-                        if (aTouchContextMap.getActionIndex() < event.getPointerCount())
-                        {
-                            aTouchContextMap.touchMoveEvent(
-                                    (int)(event.getX(aTouchContextMap.getActionIndex()) + xOffset),
-                                    (int)(event.getY(aTouchContextMap.getActionIndex()) + yOffset),
-                                    event.getEventTime());
-                        }
-                    }
-                    break;
-                case MotionEvent.ACTION_CANCEL:
-                    for (TouchContext aTouchContext : touchContextMap) {
-                        aTouchContext.cancelTouch();
-                        aTouchContext.setPointerCount(0);
-                    }
-                    break;
-                default:
-                    return false;
-                }
+                return handleFingerEvent(event);
             }
 
             // Handled a known source
@@ -2165,6 +2542,49 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
         // Unknown class
         return false;
+    }
+
+    // Coordinates are relative to the background view, which is not zoomed
+    private boolean handleFingerEvent(MotionEvent event) {
+        int index = event.getActionIndex();
+
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+            case MotionEvent.ACTION_POINTER_DOWN:
+                gestures.onDown(event.getPointerId(index), event.getX(index), event.getY(index), event.getEventTime());
+                return true;
+
+            case MotionEvent.ACTION_MOVE: {
+                int count = event.getPointerCount();
+                int[] ids = new int[count];
+                float[] xs = new float[count];
+                float[] ys = new float[count];
+                for (int i = 0; i < count; i++) {
+                    ids[i] = event.getPointerId(i);
+                    xs[i] = event.getX(i);
+                    ys[i] = event.getY(i);
+                }
+                gestures.onMove(ids, xs, ys, event.getEventTime());
+                return true;
+            }
+
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_POINTER_UP:
+                if ((event.getFlags() & MotionEvent.FLAG_CANCELED) != 0) {
+                    gestures.onCancel();
+                }
+                else {
+                    gestures.onUp(event.getPointerId(index), event.getX(index), event.getY(index), event.getEventTime());
+                }
+                return true;
+
+            case MotionEvent.ACTION_CANCEL:
+                gestures.onCancel();
+                return true;
+
+            default:
+                return false;
+        }
     }
 
     @Override
@@ -2183,10 +2603,9 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             eventY = event.getY(0);
         }
         else {
-            // For the containing background view, we must subtract the origin
-            // of the StreamView to get video-relative coordinates.
-            eventX = event.getX(0) - streamView.getX();
-            eventY = event.getY(0) - streamView.getY();
+            // The background view is not zoomed, so convert to video-relative coordinates.
+            eventX = viewport.toContentX(event.getX(0));
+            eventY = viewport.toContentY(event.getY(0));
         }
 
         if (event.getPointerCount() == 1 && event.getActionIndex() == 0 &&
@@ -2296,6 +2715,8 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                     spinner.dismiss();
                     spinner = null;
                 }
+
+                connecting = false;
 
                 if (!displayedFailureDialog) {
                     displayedFailureDialog = true;
@@ -2446,13 +2867,22 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                     spinner = null;
                 }
 
+                // The activity state could have changed before our runnable was scheduled.
+                // In that case, stopConnection() is already taking care of this connection.
+                if (!connecting) {
+                    return;
+                }
+
                 connected = true;
                 connecting = false;
 
-                // The activity state could have changed before our runnable was scheduled
                 if (isFinishing() || isDestroyed()) {
+                    stopConnection();
                     return;
                 }
+
+                // The window may have been resized while we were connecting
+                scheduleWindowSizeCheck();
 
                 updatePipAutoEnter();
 
@@ -2556,6 +2986,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             UiHelper.notifyStreamConnecting(Game.this);
 
             decoderRenderer.setRenderTarget(holder);
+            connecting = true;
             conn.start(new AndroidAudioRenderer(Game.this, prefConfig.enableAudioFx),
                     decoderRenderer, Game.this);
         }
@@ -2566,6 +2997,11 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         float desiredFrameRate;
 
         surfaceCreated = true;
+
+        if (attemptedConnection && !connecting && !connected && !displayedFailureDialog) {
+            // We lost the surface (and the stream) without being stopped
+            uiHandler.post(this::restartStream);
+        }
 
         // Android will pick the lowest matching refresh rate for a given frame rate value, so we want
         // to report the true FPS value if refresh rate reduction is enabled. We also report the true
@@ -2612,7 +3048,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             // Let the decoder know immediately that the surface is gone
             decoderRenderer.prepareForStop();
 
-            if (connected) {
+            if (connected || connecting) {
                 stopConnection();
             }
         }

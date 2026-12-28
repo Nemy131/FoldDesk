@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Stream toolbar -->
+    <string name="fd_tb_ctrl" translatable="false">Ctrl</string>
+    <string name="fd_tb_alt" translatable="false">Alt</string>
+    <string name="fd_tb_shift" translatable="false">Shift</string>
+    <string name="fd_tb_win" translatable="false">Win</string>
+    <string name="fd_tb_esc" translatable="false">Esc</string>
+    <string name="fd_tb_tab" translatable="false">Tab</string>
+    <string name="fd_tb_del" translatable="false">Del</string>
+    <string name="fd_tb_alt_tab" translatable="false">Alt+Tab</string>
+    <string name="fd_tb_keyboard">Show or hide keyboard</string>
+    <string name="fd_tb_hangul">Kor/Eng</string>
+    <string name="fd_tb_hangul_desc">Switch Korean and English input on the PC</string>
+    <string name="fd_tb_del_desc">Delete</string>
+    <string name="fd_tb_left">Left arrow</string>
+    <string name="fd_tb_down">Down arrow</string>
+    <string name="fd_tb_up">Up arrow</string>
+    <string name="fd_tb_right">Right arrow</string>
+    <string name="fd_tb_copy">Copy</string>
+    <string name="fd_tb_copy_desc">Copy on the PC</string>
+    <string name="fd_tb_paste">Paste</string>
+    <string name="fd_tb_paste_desc">Paste on the PC</string>
+    <string name="fd_tb_undo">Undo</string>
+    <string name="fd_tb_undo_desc">Undo on the PC</string>
+    <string name="fd_tb_alt_tab_desc">Switch window</string>
+    <string name="fd_tb_task_view">Task view</string>
+    <string name="fd_tb_direct">Direct touch</string>
+    <string name="fd_tb_direct_desc">Input mode: direct touch</string>
+    <string name="fd_tb_trackpad">Trackpad</string>
+    <string name="fd_tb_trackpad_desc">Input mode: trackpad</string>
+    <string name="fd_tb_zoom_reset">Reset zoom</string>
+    <string name="fd_tb_zoom_reset_desc">Reset zoom to fit the screen</string>
+    <string name="fd_tb_quality">Quality</string>
+    <string name="fd_tb_quality_value">Quality: %1$s</string>
+    <string name="fd_tb_refit">Refit screen</string>
+    <string name="fd_tb_refit_desc">Reconnect to match this screen</string>
+    <string name="fd_tb_disconnect">Disconnect</string>
+    <string name="fd_tb_expand">Open toolbar</string>
+    <string name="fd_tb_collapse">Close toolbar</string>
+    <string name="fd_tb_on">On</string>
+    <string name="fd_tb_off">Off</string>
+</resources>
