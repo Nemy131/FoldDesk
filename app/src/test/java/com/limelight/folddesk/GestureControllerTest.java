@@ -872,4 +872,39 @@ public class GestureControllerTest {
         }
         assertTrue("누름이 거의 없으면 검사가 의미 없음: " + presses, presses > 1000);
     }
+
+    // ---- 펜과 섞인 입력 ----
+
+    @Test
+    public void newTouchRecoversFromMissedLift() {
+        down(1, 300, 400);
+        advance(60);
+        fingers.clear(); // 펜이 끼어들어 뗌 이벤트가 오지 않음
+        g.cancelStalePointers();
+        advance(1000);
+        assertLog();
+
+        down(0, 500, 600);
+        advance(60);
+        up(0);
+        advance(100);
+        assertLog("move 500,600", "down", "up");
+    }
+
+    @Test
+    public void newTouchKeepsDoubleTap() {
+        tap(300, 400);
+        advance(100);
+        g.cancelStalePointers();
+        tap(306, 404);
+        advance(100);
+        assertLog("move 300,400", "down", "up", "move 300,400", "down", "up");
+    }
+
+    @Test
+    public void penPositionIsRemembered() {
+        g.setLastContent(120, 340);
+        assertEquals(120, g.getLastContentX(), EPS);
+        assertEquals(340, g.getLastContentY(), EPS);
+    }
 }

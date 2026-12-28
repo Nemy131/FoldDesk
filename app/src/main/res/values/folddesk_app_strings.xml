@@ -2,9 +2,9 @@
 <resources>
     <string name="resolution_auto">Fit to screen (recommended)</string>
     <string name="fd_restart_reconnecting">Adjusting to the screen…</string>
-    <string name="fd_quality_auto">Quality: auto</string>
-    <string name="fd_quality_high">Quality: high</string>
-    <string name="fd_quality_saver">Quality: data saver</string>
+    <string name="fd_quality_auto">auto</string>
+    <string name="fd_quality_high">high</string>
+    <string name="fd_quality_saver">data saver</string>
     <string name="fd_mode_touch">Direct touch</string>
     <string name="fd_mode_trackpad">Trackpad</string>
     <string name="fd_fold_tip_title">Using a foldable?</string>

@@ -1149,7 +1149,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             virtualController.hide();
         }
 
-        boolean interrupted = attemptedConnection && !displayedFailureDialog && !isFinishing();
+        boolean interrupted = !displayedFailureDialog && !isFinishing();
         uiHandler.removeCallbacks(checkWindowSize);
         uiHandler.removeCallbacks(restartForQuality);
 
@@ -1235,6 +1235,14 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         }
     }
 
+    // We stay around in the background, so shortcuts for another PC or app end up here
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        restartStream();
+    }
+
     // Reconnects using the current window size and settings
     private void restartStream() {
         if (restarting || isFinishing() || isDestroyed()) {
@@ -1310,6 +1318,8 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         toolbar = new StreamToolbar(this, toolbarListener);
         toolbar.setTrackpadMode(prefConfig.touchscreenTrackpad);
         toolbar.setQualityLabel(getQualityLabel());
+        // The bitrate comes from the settings when the resolution does
+        toolbar.setQualityVisible(prefConfig.autoResolution);
         ((ViewGroup)streamView.getParent()).addView(toolbar, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
@@ -1522,7 +1532,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                     PreferenceManager.getDefaultSharedPreferences(Game.this).edit()
                             .putInt(PREF_QUALITY, (getQuality() + 1) % 3).apply();
                     toolbar.setQualityLabel(getQualityLabel());
-                    displayTransientMessage(getQualityLabel());
+                    displayTransientMessage(getResources().getString(R.string.fd_tb_quality_value, getQualityLabel()));
                     // Wait in case the user is cycling through the options
                     uiHandler.removeCallbacks(restartForQuality);
                     uiHandler.postDelayed(restartForQuality, QUALITY_SETTLE_MS);
@@ -2344,6 +2354,16 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                 int buttonState = event.getButtonState();
                 int changedButtons = buttonState ^ lastButtonState;
 
+                if (event.getActionMasked() == MotionEvent.ACTION_DOWN ||
+                        event.getActionMasked() == MotionEvent.ACTION_BUTTON_PRESS) {
+                    // Finish the syllable being composed before the text cursor moves
+                    flushTextInput();
+                    if (view != null) {
+                        gestures.setLastContent(view == streamView ? event.getX(0) : viewport.toContentX(event.getX(0)),
+                                view == streamView ? event.getY(0) : viewport.toContentY(event.getY(0)));
+                    }
+                }
+
                 // The DeX touchpad on the Fold 4 sends proper right click events using BUTTON_SECONDARY,
                 // but doesn't send BUTTON_PRIMARY for a regular click. Instead it sends ACTION_DOWN/UP,
                 // so we need to fix that up to look like a sane input event to process it correctly.
@@ -2417,6 +2437,9 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                 }
                 else if (view != null && trySendPenEvent(view, event)) {
                     // If our host supports pen events, send it directly
+                    if (event.getActionMasked() == MotionEvent.ACTION_UP) {
+                        releaseToolbarModifiers();
+                    }
                     return true;
                 }
                 else if (view != null) {
@@ -2522,6 +2545,11 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                 }
 
                 lastButtonState = buttonState;
+
+                if (event.getActionMasked() == MotionEvent.ACTION_UP ||
+                        (event.getActionMasked() == MotionEvent.ACTION_BUTTON_RELEASE && buttonState == 0)) {
+                    releaseToolbarModifiers();
+                }
             }
             // This case is for fingers
             else
@@ -2550,6 +2578,9 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
+                // Fingers left over from a touch that the S Pen took over
+                gestures.cancelStalePointers();
+                // fall-through
             case MotionEvent.ACTION_POINTER_DOWN:
                 gestures.onDown(event.getPointerId(index), event.getX(index), event.getY(index), event.getEventTime());
                 return true;
@@ -2706,7 +2737,9 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     public void stageFailed(final String stage, final int portFlags, final int errorCode) {
         // Perform a connection test if the failure could be due to a blocked port
         // This does network I/O, so don't do it on the main thread.
-        final int portTestResult = MoonBridge.testClientConnectivity(ServerHelper.CONNECTION_TEST_SERVER, 443, portFlags);
+        // There's nobody to tell if we stopped the connection ourselves.
+        final int portTestResult = displayedFailureDialog ? MoonBridge.ML_TEST_RESULT_INCONCLUSIVE :
+                MoonBridge.testClientConnectivity(ServerHelper.CONNECTION_TEST_SERVER, 443, portFlags);
 
         runOnUiThread(new Runnable() {
             @Override

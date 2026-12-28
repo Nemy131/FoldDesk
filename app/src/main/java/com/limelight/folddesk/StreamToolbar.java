@@ -65,6 +65,7 @@ public final class StreamToolbar extends FrameLayout {
     private boolean collapsed = true;
     private boolean trackpadMode;
     private String qualityLabel = "";
+    private boolean qualityVisible = true;
     private String preview = "";
     private int keyboardInset;
     private Insets safeInsets = Insets.NONE;
@@ -122,6 +123,11 @@ public final class StreamToolbar extends FrameLayout {
         qualityButton.setContentDescription(text);
     }
 
+    public void setQualityVisible(boolean visible) {
+        qualityVisible = visible;
+        qualityButton.setVisibility(visible ? VISIBLE : GONE);
+    }
+
     /** 조합 중인 글자를 보여 준다. 비어 있으면 숨긴다. */
     public void setPreview(String held) {
         preview = held == null ? "" : held;
@@ -175,6 +181,7 @@ public final class StreamToolbar extends FrameLayout {
         }
         setTrackpadMode(trackpadMode);
         setQualityLabel(qualityLabel);
+        setQualityVisible(qualityVisible);
         setPreview(preview);
         setCollapsed(collapsed);
     }

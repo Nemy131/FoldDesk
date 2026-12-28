@@ -244,6 +244,20 @@ public final class GestureController {
         abort();
     }
 
+    /** 새 터치가 시작될 때 부른다. 뗌을 받지 못한 손가락이 있으면 그 동작을 취소한다. */
+    public void cancelStalePointers() {
+        if (!pointers.isEmpty()) {
+            onCancel();
+        }
+    }
+
+    /** 펜·마우스처럼 이 클래스를 거치지 않은 클릭 위치를 알려 준다(콘텐츠 좌표). */
+    public void setLastContent(float x, float y) {
+        hasLast = true;
+        lastX = x;
+        lastY = y;
+    }
+
     // ---- 한 손가락 ----
 
     private void beginOne(int pointerId, float x, float y, long timeMs) {

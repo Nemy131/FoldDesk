@@ -56,12 +56,20 @@ public class NvConnection {
     private static final long SETTLE_AFTER_ABORT_MS = 10500;
     private static volatile long earliestNextStart = 0;
 
+    private static final long UNDO_LAUNCH_TIMEOUT_MS = 5000;
+    private static final String DESKTOP_APP_NAME = "Desktop";
+
     // Guarded by this
     private boolean stopRequested;
     private boolean holdsPermit;
     private Thread startThread;
     // Guarded by MoonBridge.class
     private boolean nativeActive;
+
+    // Used only by the start thread and the native callbacks that run on it
+    private NvHTTP launchHttp;
+    private boolean launchedNewApp;
+    private boolean reachedVideoSetup;
     private final boolean isMonkey;
     private final Context appContext;
 
@@ -113,11 +121,10 @@ public class NvConnection {
         synchronized (this) {
             stopRequested = true;
 
-            if (holdsPermit) {
-                // Interrupt our pending connection. This is thread-safe.
-                MoonBridge.interruptConnection();
-            }
-            else if (startThread != null) {
+            // We don't interrupt a connection in progress. The host turns its monitors off during
+            // /launch and only turns them back on when a stream ends, so the stream has to start
+            // before we can walk away. AbortableRenderer ends it as soon as that has happened.
+            if (!holdsPermit && startThread != null) {
                 // We're still waiting for our turn
                 startThread.interrupt();
             }
@@ -390,6 +397,13 @@ public class NvConnection {
             }
         }
         
+        if (isStopRequested()) {
+            // Last chance to leave without the host noticing
+            return false;
+        }
+
+        launchHttp = h;
+
         // If there's a game running, resume it
         if (h.getCurrentGame(serverInfo) != 0) {
             try {
@@ -452,6 +466,7 @@ public class NvConnection {
     private boolean launchNotRunningApp(NvHTTP h, ConnectionContext context)
             throws IOException, XmlPullParserException {
         // Launch the app since it's not running
+        launchedNewApp = true;
         if (!h.launchApp(context, "launch", context.streamConfig.getApp().getAppId(), context.negotiatedHdr)) {
             context.connListener.displayMessage("Failed to launch application");
             return false;
@@ -460,6 +475,89 @@ public class NvConnection {
         LimeLog.info("Launched new game session");
         
         return true;
+    }
+
+    // If no stream followed a launch request, nothing on the host will turn its monitors back on.
+    // Ending the app does, but we only do that when the user can't lose any work by it.
+    private void undoLaunch() {
+        final NvHTTP h = launchHttp;
+        if (h == null || !(launchedNewApp || DESKTOP_APP_NAME.equals(context.streamConfig.getApp().getAppName()))) {
+            return;
+        }
+
+        // This request has no read timeout, so don't let it block the next connection
+        Thread thread = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    h.quitApp();
+                } catch (Exception e) {
+                    e.printStackTrace();
+                }
+            }
+        });
+        thread.setDaemon(true);
+        thread.start();
+        try {
+            thread.join(UNDO_LAUNCH_TIMEOUT_MS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private void failStart() {
+        undoLaunch();
+        releasePermit(launchHttp != null ? SETTLE_AFTER_ABORT_MS : SETTLE_AFTER_STOP_MS);
+    }
+
+    // Passes everything on to the real renderer, unless we were stopped while connecting. In that
+    // case, the surface may already be gone, so it fails the video setup. This comes after the
+    // control stream has started, so moonlight-core then ends the session properly.
+    private class AbortableRenderer extends VideoDecoderRenderer {
+        private final VideoDecoderRenderer renderer;
+
+        AbortableRenderer(VideoDecoderRenderer renderer) {
+            this.renderer = renderer;
+        }
+
+        @Override
+        public int setup(int format, int width, int height, int redrawRate) {
+            reachedVideoSetup = true;
+            return isStopRequested() ? -1 : renderer.setup(format, width, height, redrawRate);
+        }
+
+        @Override
+        public void start() {
+            renderer.start();
+        }
+
+        @Override
+        public void stop() {
+            renderer.stop();
+        }
+
+        @Override
+        public int submitDecodeUnit(byte[] decodeUnitData, int decodeUnitLength, int decodeUnitType,
+                                    int frameNumber, int frameType, char frameHostProcessingLatency,
+                                    long receiveTimeUs, long enqueueTimeUs) {
+            return renderer.submitDecodeUnit(decodeUnitData, decodeUnitLength, decodeUnitType,
+                    frameNumber, frameType, frameHostProcessingLatency, receiveTimeUs, enqueueTimeUs);
+        }
+
+        @Override
+        public void cleanup() {
+            renderer.cleanup();
+        }
+
+        @Override
+        public int getCapabilities() {
+            return renderer.getCapabilities();
+        }
+
+        @Override
+        public void setHdrMode(boolean enabled, byte[] hdrMetadata) {
+            renderer.setHdrMode(enabled, hdrMetadata);
+        }
     }
 
     public void start(final AudioRenderer audioRenderer, final VideoDecoderRenderer videoDecoderRenderer, final NvConnectionListener connectionListener)
@@ -482,7 +580,7 @@ public class NvConnection {
 
                 try {
                     if (!startApp()) {
-                        releasePermit(SETTLE_AFTER_STOP_MS);
+                        failStart();
                         if (!isStopRequested()) {
                             context.connListener.stageFailed(appName, 0, 0);
                         }
@@ -491,7 +589,7 @@ public class NvConnection {
                     context.connListener.stageComplete(appName);
                 } catch (HostHttpResponseException e) {
                     e.printStackTrace();
-                    releasePermit(SETTLE_AFTER_STOP_MS);
+                    failStart();
                     if (isStopRequested()) {
                         return;
                     }
@@ -500,7 +598,7 @@ public class NvConnection {
                     return;
                 } catch (XmlPullParserException | IOException e) {
                     e.printStackTrace();
-                    releasePermit(SETTLE_AFTER_STOP_MS);
+                    failStart();
                     if (isStopRequested()) {
                         return;
                     }
@@ -515,12 +613,7 @@ public class NvConnection {
                 // Moonlight-core is not thread-safe with respect to connection start and stop, so
                 // we must not invoke that functionality in parallel.
                 synchronized (MoonBridge.class) {
-                    if (isStopRequested()) {
-                        releasePermit(SETTLE_AFTER_ABORT_MS);
-                        return;
-                    }
-
-                    MoonBridge.setupBridge(videoDecoderRenderer, audioRenderer, connectionListener);
+                    MoonBridge.setupBridge(new AbortableRenderer(videoDecoderRenderer), audioRenderer, connectionListener);
                     int ret = MoonBridge.startConnection(context.serverAddress.address,
                             context.serverAppVersion, context.serverGfeVersion, context.rtspSessionUrl,
                             context.serverCodecModeSupport,
@@ -538,9 +631,16 @@ public class NvConnection {
                         // LiStartConnection() failed, so the caller is not expected
                         // to stop the connection themselves. We need to release their
                         // semaphore count for them.
-                        releasePermit(isStopRequested() ? SETTLE_AFTER_ABORT_MS : SETTLE_AFTER_STOP_MS);
+                        if (reachedVideoSetup) {
+                            // The host has seen the session end
+                            releasePermit(SETTLE_AFTER_STOP_MS);
+                        }
+                        else {
+                            failStart();
+                        }
                         return;
                     }
+                    // If stop() was called in the meantime, it's waiting for this lock
                     nativeActive = true;
                 }
             }
