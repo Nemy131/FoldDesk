@@ -123,7 +123,7 @@ public class NvConnection {
 
             // We don't interrupt a connection in progress. The host turns its monitors off during
             // /launch and only turns them back on when a stream ends, so the stream has to start
-            // before we can walk away. AbortableRenderer ends it as soon as that has happened.
+            // before we can walk away. The start thread ends it as soon as that has happened.
             if (!holdsPermit && startThread != null) {
                 // We're still waiting for our turn
                 startThread.interrupt();
@@ -481,16 +481,28 @@ public class NvConnection {
     // Ending the app does, but we only do that when the user can't lose any work by it.
     private void undoLaunch() {
         final NvHTTP h = launchHttp;
-        if (h == null || !(launchedNewApp || DESKTOP_APP_NAME.equals(context.streamConfig.getApp().getAppName()))) {
+        if (h == null) {
             return;
         }
 
-        // This request has no read timeout, so don't let it block the next connection
+        final NvApp app = context.streamConfig.getApp();
+        final long deadline = SystemClock.elapsedRealtime() + UNDO_LAUNCH_TIMEOUT_MS;
+
+        // These requests may take long, so don't let them block the next connection
         Thread thread = new Thread(new Runnable() {
             @Override
             public void run() {
                 try {
-                    h.quitApp();
+                    if (!launchedNewApp && !DESKTOP_APP_NAME.equals(app.getAppName())) {
+                        // Resuming from the PC list only gives us the app ID
+                        NvApp desktop = h.getAppByName(DESKTOP_APP_NAME);
+                        if (desktop == null || desktop.getAppId() != app.getAppId()) {
+                            return;
+                        }
+                    }
+                    if (SystemClock.elapsedRealtime() < deadline) {
+                        h.quitApp();
+                    }
                 } catch (Exception e) {
                     e.printStackTrace();
                 }
@@ -511,10 +523,12 @@ public class NvConnection {
     }
 
     // Passes everything on to the real renderer, unless we were stopped while connecting. In that
-    // case, the surface may already be gone, so it fails the video setup. This comes after the
-    // control stream has started, so moonlight-core then ends the session properly.
+    // case, the surface may already be gone, so it discards the video until the start thread ends
+    // the stream. Failing the setup instead would leave the host waiting 10 seconds for our first
+    // video ping, with all other sessions blocked.
     private class AbortableRenderer extends VideoDecoderRenderer {
         private final VideoDecoderRenderer renderer;
+        private volatile boolean discard;
 
         AbortableRenderer(VideoDecoderRenderer renderer) {
             this.renderer = renderer;
@@ -523,30 +537,40 @@ public class NvConnection {
         @Override
         public int setup(int format, int width, int height, int redrawRate) {
             reachedVideoSetup = true;
-            return isStopRequested() ? -1 : renderer.setup(format, width, height, redrawRate);
+            discard = isStopRequested();
+            return discard ? 0 : renderer.setup(format, width, height, redrawRate);
         }
 
         @Override
         public void start() {
-            renderer.start();
+            if (!discard) {
+                renderer.start();
+            }
         }
 
         @Override
         public void stop() {
-            renderer.stop();
+            if (!discard) {
+                renderer.stop();
+            }
         }
 
         @Override
         public int submitDecodeUnit(byte[] decodeUnitData, int decodeUnitLength, int decodeUnitType,
                                     int frameNumber, int frameType, char frameHostProcessingLatency,
                                     long receiveTimeUs, long enqueueTimeUs) {
+            if (discard) {
+                return MoonBridge.DR_OK;
+            }
             return renderer.submitDecodeUnit(decodeUnitData, decodeUnitLength, decodeUnitType,
                     frameNumber, frameType, frameHostProcessingLatency, receiveTimeUs, enqueueTimeUs);
         }
 
         @Override
         public void cleanup() {
-            renderer.cleanup();
+            if (!discard) {
+                renderer.cleanup();
+            }
         }
 
         @Override
@@ -556,7 +580,9 @@ public class NvConnection {
 
         @Override
         public void setHdrMode(boolean enabled, byte[] hdrMetadata) {
-            renderer.setHdrMode(enabled, hdrMetadata);
+            if (!discard) {
+                renderer.setHdrMode(enabled, hdrMetadata);
+            }
         }
     }
 
@@ -632,17 +658,25 @@ public class NvConnection {
                         // to stop the connection themselves. We need to release their
                         // semaphore count for them.
                         if (reachedVideoSetup) {
-                            // The host has seen the session end
-                            releasePermit(SETTLE_AFTER_STOP_MS);
+                            // The host has seen the session end, but may still be waiting for our
+                            // first video ping
+                            releasePermit(SETTLE_AFTER_ABORT_MS);
                         }
                         else {
                             failStart();
                         }
                         return;
                     }
-                    // If stop() was called in the meantime, it's waiting for this lock
-                    nativeActive = true;
+                    if (!isStopRequested()) {
+                        // From here on, stop() ends the stream
+                        nativeActive = true;
+                        return;
+                    }
+                    // stop() may have come and gone before there was anything to end
+                    MoonBridge.stopConnection();
+                    MoonBridge.cleanupBridge();
                 }
+                releasePermit(SETTLE_AFTER_STOP_MS);
             }
         });
         synchronized (this) {

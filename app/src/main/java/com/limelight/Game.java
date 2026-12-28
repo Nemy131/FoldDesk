@@ -2358,7 +2358,9 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                         event.getActionMasked() == MotionEvent.ACTION_BUTTON_PRESS) {
                     // Finish the syllable being composed before the text cursor moves
                     flushTextInput();
-                    if (view != null) {
+                    // Captured mice and touchpads don't report a position in the view
+                    if (view != null && (eventSource & InputDevice.SOURCE_CLASS_POINTER) != 0 &&
+                            !inputCaptureProvider.eventHasRelativeMouseAxes(event)) {
                         gestures.setLastContent(view == streamView ? event.getX(0) : viewport.toContentX(event.getX(0)),
                                 view == streamView ? event.getY(0) : viewport.toContentY(event.getY(0)));
                     }

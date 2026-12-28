@@ -81,6 +81,8 @@ public class NvHTTP {
     public static final int SHORT_CONNECTION_TIMEOUT = 3000;
     public static final int LONG_CONNECTION_TIMEOUT = 5000;
     public static final int READ_TIMEOUT = 7000;
+    // Starting an app can take long, but must not block new connections forever if the PC is gone
+    private static final int LAUNCH_READ_TIMEOUT = 60000;
     private static final int MAX_HTTP_RESPONSE_BYTES = 16 * 1024 * 1024;
     private static final int MAX_SERVERINFO_RESPONSE_BYTES = 256 * 1024;
     private static final int MAX_XML_DEPTH = 64;
@@ -1318,7 +1320,8 @@ public class NvHTTP {
             }
         }
 
-        String xmlStr = openHttpConnectionToString(httpClientLongConnectNoReadTimeout, launchUrlBuilder.build());
+        String xmlStr = openHttpConnectionToString(httpClientLongConnectNoReadTimeout.newBuilder()
+                .readTimeout(LAUNCH_READ_TIMEOUT, TimeUnit.MILLISECONDS).build(), launchUrlBuilder.build());
         if ((verb.equals("launch") && !getXmlString(xmlStr, "gamesession", true).equals("0") ||
                 (verb.equals("resume") && !getXmlString(xmlStr, "resume", true).equals("0")))) {
             // sessionUrl0 will be missing for older GFE versions
