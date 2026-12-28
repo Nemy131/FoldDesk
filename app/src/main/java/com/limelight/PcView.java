@@ -34,6 +34,7 @@ import android.app.Service;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.ServiceConnection;
+import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.opengl.GLSurfaceView;
 import android.os.Build;
@@ -118,6 +119,7 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
     private final static int VIEW_DETAILS_ID = 8;
     private final static int FULL_APP_LIST_ID = 9;
     private final static int TEST_NETWORK_ID = 10;
+    private final static String PREF_FOLD_TIP_SEEN = "folddesk_fold_tip_seen";
     private final static int GAMESTREAM_EOL_ID = 11;
 
     private void initializeViews() {
@@ -243,6 +245,23 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
         pcGridAdapter = new PcGridAdapter(this, PreferenceConfiguration.readPreferences(this));
 
         initializeViews();
+        showFoldTipOnce();
+    }
+
+    // 폴더블은 이 설정이 꺼져 있으면 접을 때 화면이 잠겨 연결이 끊기므로 처음 한 번 알려 준다.
+    private void showFoldTipOnce() {
+        if (!getPackageManager().hasSystemFeature(PackageManager.FEATURE_SENSOR_HINGE_ANGLE)
+                || PreferenceManager.getDefaultSharedPreferences(this).getBoolean(PREF_FOLD_TIP_SEEN, false)) {
+            return;
+        }
+        Dialog.displayDialog(this, getString(R.string.fd_fold_tip_title), getString(R.string.fd_fold_tip_msg),
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        PreferenceManager.getDefaultSharedPreferences(PcView.this).edit()
+                                .putBoolean(PREF_FOLD_TIP_SEEN, true).apply();
+                    }
+                });
     }
 
     private void startComputerUpdates() {
