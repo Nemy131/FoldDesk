@@ -8,11 +8,17 @@ import com.limelight.LimeLog;
 import com.limelight.nvstream.jni.MoonBridge;
 
 import java.io.ByteArrayInputStream;
+import java.io.FileNotFoundException;
 import java.io.IOException;
+import java.net.ConnectException;
+import java.net.NoRouteToHostException;
+import java.net.SocketTimeoutException;
+import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.security.cert.CertificateException;
 import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
+import java.util.concurrent.TimeUnit;
 
 public class PairingManager {
 
@@ -26,8 +32,12 @@ public class PairingManager {
         PAIRED,
         PIN_WRONG,
         FAILED,
-        ALREADY_IN_PROGRESS
+        ALREADY_IN_PROGRESS,
+        /** The host turned the first request down before anyone could have entered the PIN */
+        REJECTED_IMMEDIATELY
     }
+
+    private static final long IMMEDIATE_REJECTION_MS = 3000;
 
     public PairingManager(NvHTTP http, LimelightCryptoProvider cryptoProvider) {
         this.http = http;
@@ -51,6 +61,23 @@ public class PairingManager {
             throw new RuntimeException("Failed to generate pairing PIN");
         }
         return pin;
+    }
+
+    // The host only answers the first request once the PIN has been entered. It refuses it right away,
+    // or just hangs up, while it's still waiting for the PIN of an earlier attempt.
+    static boolean isImmediateRejection(long elapsedMs, int status) {
+        return elapsedMs < IMMEDIATE_REJECTION_MS &&
+                (status == MoonBridge.LI_PS_SERVER_ERROR ||
+                        status == MoonBridge.LI_PS_MISSING_RESP ||
+                        status == MoonBridge.LI_PS_ALREADY_IN_PROGRESS);
+    }
+
+    static boolean isImmediateRejection(long elapsedMs, IOException e) {
+        // These mean that the request never reached the host or that it doesn't support pairing
+        return elapsedMs < IMMEDIATE_REJECTION_MS &&
+                !(e instanceof ConnectException || e instanceof NoRouteToHostException ||
+                        e instanceof UnknownHostException || e instanceof SocketTimeoutException ||
+                        e instanceof FileNotFoundException);
     }
 
     public X509Certificate getPairedCert() {
@@ -106,6 +133,8 @@ public class PairingManager {
 
         X509Certificate pinnedServerCert = null;
         byte[] prevBody = null;
+        // How long the host took to answer the first request, if that was the last pairing step
+        long firstRequestMs = Long.MAX_VALUE;
         int status;
 
         try {
@@ -140,6 +169,11 @@ public class PairingManager {
                     }
                 }
 
+                boolean firstRequest = req.query != null && req.query.contains("phrase=getservercert");
+                if (!"/unpair".equals(req.path)) {
+                    firstRequestMs = Long.MAX_VALUE;
+                }
+                long startTime = System.nanoTime();
                 try {
                     prevBody = http.openHttpConnectionToByteArray(
                             req.useHttps,
@@ -148,7 +182,12 @@ public class PairingManager {
                             req.postBody,
                             req.contentType,
                             req.timeoutMs);
+                    if (firstRequest) {
+                        firstRequestMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startTime);
+                    }
                 } catch (IOException e) {
+                    boolean rejected = firstRequest &&
+                            isImmediateRejection(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startTime), e);
                     MoonBridge.PairingStepResult errResult = MoonBridge.nextPairingStep(ctx, null);
                     if (errResult != null && errResult.status == MoonBridge.LI_PS_SEND_REQ && errResult.nextRequest != null) {
                         MoonBridge.PairingHttpRequest unpairReq = errResult.nextRequest;
@@ -161,6 +200,10 @@ public class PairingManager {
                                     unpairReq.contentType,
                                     unpairReq.timeoutMs);
                         } catch (IOException ignored) {
+                        }
+                        if (rejected) {
+                            LimeLog.warning("Host dropped the first pairing request: " + e);
+                            return PairState.REJECTED_IMMEDIATELY;
                         }
                         throw e;
                     }
@@ -176,6 +219,10 @@ public class PairingManager {
             }
         } finally {
             MoonBridge.freePairingContext(ctx);
+        }
+
+        if (isImmediateRejection(firstRequestMs, status)) {
+            return PairState.REJECTED_IMMEDIATELY;
         }
 
         switch (status) {

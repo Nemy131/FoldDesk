@@ -9,4 +9,7 @@
     <string name="fd_mode_trackpad">Trackpad</string>
     <string name="fd_fold_tip_title">Using a foldable?</string>
     <string name="fd_fold_tip_msg">To keep the connection when you fold the phone, turn on this app in Settings > Display > Continue apps on cover screen.</string>
+    <string name="fd_title_auto_keyboard">Show keyboard when tapping a text field</string>
+    <string name="fd_summary_auto_keyboard">Works when the FoldDesk helper is running on the PC</string>
+    <string name="fd_pair_previous_request">The PC may still have an earlier pairing request pending. Try again in about 5 minutes, and don\'t leave this screen while the PIN is shown.</string>
 </resources>

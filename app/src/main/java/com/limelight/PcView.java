@@ -428,6 +428,7 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
                 NvHTTP httpConn;
                 String message;
                 boolean success = false;
+                boolean previousRequestPending = false;
                 try {
                     // Stop updates and wait while pairing
                     stopComputerUpdates(true);
@@ -444,9 +445,9 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
                         final String pinStr = PairingManager.generatePinString();
 
                         // Spin the dialog off in a thread because it blocks
-                        Dialog.displayDialog(PcView.this, getResources().getString(R.string.pair_pairing_title),
+                        Dialog.displayKeepScreenOnDialog(PcView.this, getResources().getString(R.string.pair_pairing_title),
                                 getResources().getString(R.string.pair_pairing_msg)+" "+pinStr+"\n\n"+
-                                getResources().getString(R.string.pair_pairing_help), false);
+                                getResources().getString(R.string.pair_pairing_help));
 
                         PairingManager pm = httpConn.getPairingManager();
 
@@ -460,6 +461,15 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
                             }
                             else {
                                 message = getResources().getString(R.string.pair_fail);
+                            }
+                        }
+                        else if (pairState == PairState.REJECTED_IMMEDIATELY) {
+                            if (computer.nvidiaServer && computer.runningGameId != 0) {
+                                message = getResources().getString(R.string.pair_pc_ingame);
+                            }
+                            else {
+                                message = getResources().getString(R.string.fd_pair_previous_request);
+                                previousRequestPending = true;
                             }
                         }
                         else if (pairState == PairState.ALREADY_IN_PROGRESS) {
@@ -494,14 +504,24 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
                     message = e.getMessage();
                 }
 
-                Dialog.closeDialogs();
-
                 final String toastMessage = message;
                 final boolean toastSuccess = success;
+                final boolean showAsDialog = previousRequestPending;
                 runOnUiThread(new Runnable() {
                     @Override
                     public void run() {
-                        if (toastMessage != null) {
+                        // An immediate rejection can get here before the PIN dialog is shown,
+                        // so close it from the same queue
+                        Dialog.closeDialogs();
+
+                        if (showAsDialog) {
+                            // Too long for a toast
+                            if (!isDestroyed()) {
+                                Dialog.displayDialog(PcView.this, getResources().getString(R.string.pair_fail),
+                                        toastMessage, false);
+                            }
+                        }
+                        else if (toastMessage != null) {
                             Toast.makeText(PcView.this, toastMessage, Toast.LENGTH_LONG).show();
                         }
 

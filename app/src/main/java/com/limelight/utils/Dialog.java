@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.DialogInterface;
+import android.view.WindowManager;
 import android.widget.Button;
 
 import com.limelight.R;
@@ -14,6 +15,7 @@ public class Dialog implements Runnable {
     private final String message;
     private final Activity activity;
     private final Runnable runOnDismiss;
+    private boolean keepScreenOn;
 
     private AlertDialog alert;
 
@@ -57,6 +59,14 @@ public class Dialog implements Runnable {
         activity.runOnUiThread(new Dialog(activity, title, message, runOnDismiss));
     }
 
+    /** The screen stays on for as long as this dialog is showing. */
+    public static void displayKeepScreenOnDialog(Activity activity, String title, String message)
+    {
+        Dialog dialog = new Dialog(activity, title, message, () -> {});
+        dialog.keepScreenOn = true;
+        activity.runOnUiThread(dialog);
+    }
+
     @Override
     public void run() {
         // If we're dying, don't bother creating a dialog
@@ -69,6 +79,9 @@ public class Dialog implements Runnable {
         alert.setMessage(message);
         alert.setCancelable(false);
         alert.setCanceledOnTouchOutside(false);
+        if (keepScreenOn) {
+            alert.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        }
  
         alert.setButton(AlertDialog.BUTTON_POSITIVE, activity.getResources().getText(android.R.string.ok), new DialogInterface.OnClickListener() {
               public void onClick(DialogInterface dialog, int which) {

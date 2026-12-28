@@ -5,8 +5,10 @@ import com.limelight.folddesk.GestureController;
 import com.limelight.folddesk.RemoteInputConnection;
 import com.limelight.folddesk.StreamSizing;
 import com.limelight.folddesk.StreamToolbar;
+import com.limelight.folddesk.TextFieldProbe;
 import com.limelight.folddesk.ViewportTransform;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.preference.PreferenceManager;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
@@ -120,6 +122,9 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     private GestureController gestures;
     private StreamToolbar toolbar;
     private RemoteInputConnection textInput;
+    // Null if the keyboard shouldn't open by itself
+    private TextFieldProbe textFieldProbe;
+    private volatile long lastTapClickTime;
     private View backgroundTouchView;
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
     private float scrollRemainderX, scrollRemainderY;
@@ -523,6 +528,12 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                 new ComputerDetails.AddressTuple(host, port),
                 httpsPort, uniqueId, config,
                 PlatformBinding.getCryptoProvider(this), serverCert, preferHttps);
+        if (prefConfig.autoKeyboard) {
+            // Wait out a possible double tap, or the keyboard could cover the spot before the second tap
+            textFieldProbe = new TextFieldProbe(host, TextFieldProbe.PORT,
+                    r -> uiHandler.postAtTime(r, lastTapClickTime + GestureController.DOUBLE_TAP_GAP_MS),
+                    this::showKeyboard);
+        }
         controllerHandler = new ControllerHandler(this, conn, this, prefConfig);
         keyboardTranslator = new KeyboardTranslator();
 
@@ -1373,6 +1384,14 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         }
 
         @Override
+        public void tapClicked() {
+            if (textFieldProbe != null && !isKeyboardVisible()) {
+                lastTapClickTime = SystemClock.uptimeMillis();
+                textFieldProbe.tap();
+            }
+        }
+
+        @Override
         public void rightClick() {
             flushTextInput();
             conn.sendMouseButtonDown(MouseButtonPacket.BUTTON_RIGHT);
@@ -1496,6 +1515,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             if (!connected) {
                 return;
             }
+            dismissTextFieldProbe();
             if (action != StreamToolbar.Action.KEYBOARD) {
                 flushTextInput();
             }
@@ -1551,6 +1571,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                 return;
             }
             if (active) {
+                dismissTextFieldProbe();
                 flushTextInput();
             }
 
@@ -1577,6 +1598,13 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         }
         textInput = new RemoteInputConnection(streamView, textInputHost);
         return textInput;
+    }
+
+    // The user moved on, so the keyboard must not open for the last tap anymore
+    private void dismissTextFieldProbe() {
+        if (textFieldProbe != null) {
+            textFieldProbe.dismiss();
+        }
     }
 
     // Must be called before anything that may move the text cursor on the host
@@ -1897,6 +1925,8 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                 return false;
             }
 
+            dismissTextFieldProbe();
+
             // We'll send it as a raw key event if we have a key mapping, otherwise we'll send it
             // as UTF-8 text (if it's a printable character).
             short translated = translateKey(event);
@@ -2031,13 +2061,25 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     @Override
     public void toggleKeyboard() {
         LimeLog.info("Toggling keyboard overlay");
-        InputMethodManager inputManager = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
-        WindowInsets insets = streamView.getRootWindowInsets();
-        if (insets != null && insets.isVisible(WindowInsets.Type.ime())) {
+            dismissTextFieldProbe();
+        if (isKeyboardVisible()) {
+            InputMethodManager inputManager = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
             flushTextInput();
             inputManager.hideSoftInputFromWindow(streamView.getWindowToken(), 0);
         }
         else {
+            showKeyboard();
+        }
+    }
+
+    private boolean isKeyboardVisible() {
+        WindowInsets insets = streamView.getRootWindowInsets();
+        return insets != null && insets.isVisible(WindowInsets.Type.ime());
+    }
+
+    private void showKeyboard() {
+        if (!isKeyboardVisible()) {
+            InputMethodManager inputManager = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
             streamView.requestFocus();
             inputManager.showSoftInput(streamView, 0);
         }
@@ -2356,6 +2398,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
                 if (event.getActionMasked() == MotionEvent.ACTION_DOWN ||
                         event.getActionMasked() == MotionEvent.ACTION_BUTTON_PRESS) {
+                    dismissTextFieldProbe();
                     // Finish the syllable being composed before the text cursor moves
                     flushTextInput();
                     // Captured mice and touchpads don't report a position in the view
@@ -2450,6 +2493,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                 }
 
                 if (event.getActionMasked() == MotionEvent.ACTION_SCROLL) {
+                    dismissTextFieldProbe();
                     // Send the vertical scroll packet
                     conn.sendMouseHighResScroll((short)(event.getAxisValue(MotionEvent.AXIS_VSCROLL) * 120));
                     conn.sendMouseHighResHScroll((short)(event.getAxisValue(MotionEvent.AXIS_HSCROLL) * 120));
@@ -2580,6 +2624,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
+                dismissTextFieldProbe();
                 // Fingers left over from a touch that the S Pen took over
                 gestures.cancelStalePointers();
                 // fall-through
@@ -2713,6 +2758,10 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     }
 
     private void stopConnection() {
+        if (textFieldProbe != null) {
+            textFieldProbe.close();
+        }
+
         if (connecting || connected) {
             connecting = connected = false;
             updatePipAutoEnter();
@@ -2918,6 +2967,10 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
                 // The window may have been resized while we were connecting
                 scheduleWindowSizeCheck();
+
+                if (textFieldProbe != null) {
+                    textFieldProbe.start();
+                }
 
                 updatePipAutoEnter();
 

@@ -19,6 +19,9 @@ public final class GestureController {
 
         void leftUp();
 
+        /** 한 손가락 탭 클릭의 왼쪽 버튼까지 뗐고, 그 사이 새로 닿은 손가락이 없다. */
+        void tapClicked();
+
         void rightClick();
 
         /** 화면 px. 부호는 손가락이 움직인 방향 그대로다. */
@@ -41,7 +44,7 @@ public final class GestureController {
     private static final long LONG_PRESS_MS = 500;
     private static final long DRAG_MIN_MS = 80;
     private static final long TAP_MAX_MS = 300;
-    private static final long DOUBLE_TAP_GAP_MS = 300;
+    public static final long DOUBLE_TAP_GAP_MS = 300;
     private static final long CLICK_HOLD_MS = 40;
 
     private enum Phase {
@@ -646,6 +649,9 @@ public final class GestureController {
                 if (pendingLeftUp == this) {
                     pendingLeftUp = null;
                     releaseLeft();
+                    if (pointers.isEmpty()) {
+                        output.tapClicked();
+                    }
                 }
             }
         };

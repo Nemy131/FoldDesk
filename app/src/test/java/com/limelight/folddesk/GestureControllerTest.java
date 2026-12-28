@@ -37,6 +37,7 @@ public class GestureControllerTest {
         boolean left;
         float scrollX, scrollY;
         int transformChanges;
+        int tapClicks;
 
         @Override
         public void moveMouse(float x, float y) {
@@ -56,6 +57,13 @@ public class GestureControllerTest {
             assertTrue("누르지 않았는데 뗌", left);
             left = false;
             log.add("up");
+        }
+
+        @Override
+        public void tapClicked() {
+            assertFalse("떼기 전에 탭을 알림", left);
+            assertEquals("up", log.get(log.size() - 1));
+            tapClicks++;
         }
 
         @Override
@@ -171,6 +179,109 @@ public class GestureControllerTest {
 
     private void assertLog(String... expected) {
         assertEquals(Arrays.asList(expected), out.log);
+    }
+
+    // ---- 탭 알림 ----
+
+    @Test
+    public void tapIsReportedAfterRelease() {
+        tap(300, 400);
+        advance(39);
+        assertEquals(0, out.tapClicks);
+        advance(1);
+        assertEquals(1, out.tapClicks);
+        advance(1000);
+        assertEquals(1, out.tapClicks);
+    }
+
+    @Test
+    public void doubleTapReportsEachFinishedClick() {
+        tap(300, 400);
+        advance(100);
+        tap(300, 400);
+        advance(100);
+        assertEquals(2, out.tapClicks);
+    }
+
+    @Test
+    public void quickDoubleTapReportsOnlyLastClick() {
+        tap(300, 400);
+        advance(20);
+        tap(300, 400);
+        assertEquals(0, out.tapClicks);
+        advance(100);
+        assertEquals(1, out.tapClicks);
+    }
+
+    @Test
+    public void dragIsNotReported() {
+        down(1, 300, 400);
+        advance(100);
+        move(400, 400);
+        up(1);
+        advance(1000);
+        assertLog("move 300,400", "down", "move 400,400", "move 400,400", "up");
+        assertEquals(0, out.tapClicks);
+    }
+
+    @Test
+    public void dragRightAfterTapIsNotReported() {
+        tap(300, 400);
+        advance(20);
+        down(1, 300, 400);
+        advance(100);
+        move(400, 400);
+        up(1);
+        advance(1000);
+        assertEquals(0, out.tapClicks);
+    }
+
+    @Test
+    public void longPressAndMultiFingerGesturesAreNotReported() {
+        down(1, 300, 400);
+        advance(600);
+        up(1);
+        advance(1000);
+
+        down(1, 400, 400); // 핀치
+        down(2, 600, 400);
+        advance(20);
+        move(300, 400, 700, 400);
+        up(1);
+        up(2);
+        advance(1000);
+        assertTrue(t.getScale() > 1f);
+
+        down(1, 400, 400); // 두 손가락 탭(우클릭)
+        down(2, 600, 400);
+        advance(60);
+        up(1);
+        up(2);
+        advance(1000);
+        assertEquals(0, out.tapClicks);
+    }
+
+    @Test
+    public void trackpadTapIsReportedButCursorMoveIsNot() {
+        g.setTrackpadMode(true);
+        down(1, 300, 400);
+        advance(20);
+        move(400, 400);
+        up(1);
+        advance(1000);
+        assertEquals(0, out.tapClicks);
+        tap(300, 400);
+        advance(40);
+        assertEquals(1, out.tapClicks);
+    }
+
+    @Test
+    public void cancelledClickIsNotReported() {
+        tap(300, 400);
+        g.onCancel();
+        advance(1000);
+        assertFalse(out.left);
+        assertEquals(0, out.tapClicks);
     }
 
     // ---- 탭 ----
