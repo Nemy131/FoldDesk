@@ -221,4 +221,55 @@ public class ViewportTransformTest {
                     && y + 2000 * t.getScale() >= 2000 - t.getBottomInset() - 0.1f);
         }
     }
+
+    @Test
+    public void shrinkingKeepsTheCenterWhileZoomed() {
+        t.zoomBy(3f, 500, 900);
+        float x = t.toContentX(500) / 1000;
+        float y = t.toContentY(1000) / 2000;
+        t.setLayout(880, 1760, 0, 0, 880, 1760);
+        assertEquals(3f, t.getScale(), EPS);
+        assertEquals(x, t.toContentX(440) / 880, 0.001f);
+        assertEquals(y, t.toContentY(880) / 1760, 0.001f);
+        t.setLayout(1000, 2000, 0, 0, 1000, 2000);
+        assertEquals(x, t.toContentX(500) / 1000, 0.001f);
+    }
+
+    @Test
+    public void unzoomedVideoFillsTheNewFrame() {
+        t.setLayout(880, 1760, 0, 0, 880, 1760);
+        assertTranslation(0, 0);
+        assertEquals(0, t.toContentX(0), EPS);
+        assertEquals(880, t.toContentX(880), EPS);
+        assertEquals(1760, t.toContentY(1760), EPS);
+    }
+
+    @Test
+    public void restoreShowsTheSamePart() {
+        t.restore(2f, 0.4f, 0.6f);
+        assertEquals(400, t.toContentX(500), EPS);
+        assertEquals(1200, t.toContentY(1000), EPS);
+    }
+
+    @Test
+    public void leftInsetMovesOnlyWhenTheTargetIsHidden() {
+        t.setBottomInset(800);
+        t.setLeftInset(130);
+        t.ensureVisible(500, 600, 40);
+        assertTranslation(0, 0);
+        t.ensureVisible(10, 600, 40);
+        assertEquals(130, t.getTranslationX(), EPS);
+        assertEquals(10, t.toContentX(140), EPS);
+        t.setLeftInset(0);
+        assertTranslation(0, 0);
+    }
+
+    @Test
+    public void positionScaleFitsTheProtocol() {
+        for (float w : new float[]{1, 300, 1080, 2960, 7680, 20000}) {
+            int scale = ViewportTransform.positionScale(w, w / 2);
+            assertTrue(scale >= 1 && w * scale <= Short.MAX_VALUE);
+        }
+        assertTrue(ViewportTransform.positionScale(953, 2226) > 1);
+    }
 }

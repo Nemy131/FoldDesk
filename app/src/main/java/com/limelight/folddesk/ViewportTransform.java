@@ -14,6 +14,7 @@ public final class ViewportTransform {
     private float viewportWidth, viewportHeight;
     private float left, top, contentWidth, contentHeight;
     private float bottomInset;
+    private float leftInset;
     private float scale = MIN_SCALE;
     private float translationX, translationY;
 
@@ -37,6 +38,59 @@ public final class ViewportTransform {
         contentWidth = width;
         contentHeight = height;
         onLayoutChanged();
+    }
+
+    /**
+     * 뷰포트와 콘텐츠의 자리를 한꺼번에 바꾼다. 확대 중이면 가운데 보이던 내용을 가운데에 둔다.
+     * 도구를 여닫아 화면이 줄고 늘 때 쓴다.
+     */
+    public void setLayout(float viewportWidth, float viewportHeight,
+                          float left, float top, float width, float height) {
+        boolean keep = isZoomed() && contentWidth > 0f && contentHeight > 0f
+                && this.viewportWidth > 0f && this.viewportHeight > 0f;
+        float centerX = keep ? toContentX(this.viewportWidth / 2f) / contentWidth : 0f;
+        float centerY = keep ? toContentY(visibleHeight() / 2f) / contentHeight : 0f;
+        boolean changed = viewportWidth != this.viewportWidth || viewportHeight != this.viewportHeight
+                || left != this.left || top != this.top || width != contentWidth || height != contentHeight;
+        if (!changed) {
+            return;
+        }
+        this.viewportWidth = viewportWidth;
+        this.viewportHeight = viewportHeight;
+        this.left = left;
+        this.top = top;
+        contentWidth = width;
+        contentHeight = height;
+        if (keep) {
+            centerOn(centerX, centerY);
+        } else {
+            onLayoutChanged();
+        }
+    }
+
+    /** 배율을 정하고, 콘텐츠의 한 점(0~1 비율)을 보이는 영역의 가운데에 놓는다. */
+    public void restore(float newScale, float centerX, float centerY) {
+        scale = clamp(newScale, MIN_SCALE, MAX_SCALE);
+        centerOn(centerX, centerY);
+    }
+
+    private void centerOn(float centerX, float centerY) {
+        translationX = viewportWidth / 2f - left - centerX * contentWidth * scale;
+        translationY = visibleHeight() / 2f - top - centerY * contentHeight * scale;
+        constrain();
+    }
+
+    /**
+     * 왼쪽에 서 있는 띠가 가리는 폭. 이만큼 내용을 오른쪽으로 밀 수 있게만 하고 저절로 움직이지는 않는다.
+     * 0으로 되돌리면 제자리로 온다.
+     */
+    public void setLeftInset(float inset) {
+        leftInset = Math.max(0f, inset);
+        constrain();
+    }
+
+    public float getLeftInset() {
+        return leftInset;
     }
 
     /** 키보드처럼 화면 아래를 가리는 영역의 높이. 이 호출만으로 배율 1의 화면이 움직이지는 않는다. */
@@ -97,7 +151,8 @@ public final class ViewportTransform {
 
     /** 콘텐츠의 한 점이 가려지지 않은 영역의 margin 안쪽에 들어오도록 최소로 이동한다. */
     public void ensureVisible(float contentX, float contentY, float margin) {
-        panBy(shiftInto(left + translationX + contentX * scale, viewportWidth, margin),
+        panBy(shiftInto(left + translationX + contentX * scale - leftInset,
+                        viewportWidth - leftInset, margin),
                 shiftInto(top + translationY + contentY * scale, visibleHeight(), margin));
     }
 
@@ -114,6 +169,23 @@ public final class ViewportTransform {
 
     public float toContentY(float screenY) {
         return clamp((screenY - top - translationY) / scale, 0f, contentHeight);
+    }
+
+    public float toScreenX(float contentX) {
+        return left + translationX + contentX * scale;
+    }
+
+    public float toScreenY(float contentY) {
+        return top + translationY + contentY * scale;
+    }
+
+    /**
+     * 커서 위치를 보낼 때 곱할 정수. 줄어든 화면의 1px이 PC의 여러 픽셀이어도 그 사이를 가리킬 수 있게
+     * 하면서, 기준 크기가 규약의 16비트를 넘지 않게 한다.
+     */
+    public static int positionScale(float width, float height) {
+        float longest = Math.max(1f, Math.max(width, height));
+        return Math.max(1, Math.min(8, (int) (Short.MAX_VALUE / longest)));
     }
 
     private float visibleHeight() {
@@ -135,9 +207,9 @@ public final class ViewportTransform {
             return; // 레이아웃 전
         }
         translationX = constrainAxis(left + translationX, left, contentWidth,
-                viewportWidth, viewportWidth) - left;
+                viewportWidth, viewportWidth, leftInset) - left;
         translationY = constrainAxis(top + translationY, top, contentHeight,
-                viewportHeight, visibleHeight()) - top;
+                viewportHeight, visibleHeight(), 0f) - top;
     }
 
     /**
@@ -147,13 +219,13 @@ public final class ViewportTransform {
      * 끝에 닿는 자리다. 그래서 가림이 생겨도 저절로 움직이지 않고, 없어지면 제자리로 온다.
      */
     private float constrainAxis(float position, float layoutStart, float layoutSize,
-                                float viewport, float visible) {
+                                float viewport, float visible, float lead) {
         float size = layoutSize * scale;
         if (size > viewport) {
-            return clamp(position, visible - size, 0f);
+            return clamp(position, visible - size, lead);
         }
         float rest = clamp(layoutStart + (layoutSize - size) / 2f, 0f, viewport - size);
-        return clamp(position, Math.min(rest, visible - size), rest);
+        return clamp(position, Math.min(rest, visible - size), Math.max(rest, lead));
     }
 
     private static float shiftInto(float position, float extent, float margin) {

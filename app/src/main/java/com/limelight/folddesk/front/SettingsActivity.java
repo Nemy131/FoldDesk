@@ -513,7 +513,7 @@ public class SettingsActivity extends FrontActivity {
                             FrontPrefs.isHeightMoved(this, shape) ? null : FrontPrefs.height(this, shape),
                             new String[]{"top", "mid", "bottom"},
                             new int[]{R.string.ff_height_top, R.string.ff_height_mid, R.string.ff_height_bottom},
-                            new int[]{R.drawable.fdi_top, R.drawable.fdi_mid, R.drawable.fdi_down}), 0);
+                            new int[]{R.drawable.fdi_top, R.drawable.fdi_mid, R.drawable.fdi_bot}), 0);
         }
         return sheet.add(FrontUi.button(this, R.drawable.fd_btn_primary, R.drawable.fdi_check,
                 getString(R.string.ff_done), v -> sheet.dismiss()), 16).onClose(this::refresh).show();

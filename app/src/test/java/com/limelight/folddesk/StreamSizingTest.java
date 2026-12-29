@@ -42,4 +42,14 @@ public class StreamSizingTest {
         check(0, 0, 2184, 1968);
         check(1000, 1000, 2184, 1968);
     }
+
+    @Test
+    public void unfoldedPhoneUsesTheSetting() {
+        // 폴드7 메인 화면(배율 2.625)은 750x832dp다.
+        assertArrayEquals(new int[]{3840, 2160}, StreamSizing.chooseForWindow(1968, 2184, 2.625f, "monitor"));
+        assertArrayEquals(new int[]{3840, 2160}, StreamSizing.chooseForWindow(2184, 1968, 2.625f, null));
+        assertArrayEquals(new int[]{1920, 1080}, StreamSizing.chooseForWindow(1968, 2184, 2.625f, "large"));
+        assertArrayEquals(new int[]{1080, 2520}, StreamSizing.chooseForWindow(1080, 2520, 2.625f, "large"));
+        assertArrayEquals(new int[]{2960, 1848}, StreamSizing.chooseForWindow(2960, 1848, 2f, "large"));
+    }
 }

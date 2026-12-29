@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 원격 화면 도구 -->
+    <string name="fd_st_open">도구 펼치기</string>
+    <string name="fd_st_close">도구 접기</string>
+    <string name="fd_st_more">더보기</string>
+    <string name="fd_st_more_desc">더보기, PC와 화면 도구</string>
+    <string name="fd_st_keys">글쇠 보기</string>
+    <string name="fd_st_kb_open">키보드 열기</string>
+    <string name="fd_st_kb_close">키보드 닫기</string>
+    <string name="fd_st_composing">%1$s, 조합 중인 글자 %2$s</string>
+    <string name="fd_st_left_click">왼쪽 클릭</string>
+    <string name="fd_st_right_click">오른쪽 클릭</string>
+    <string name="fd_st_touch">터치: %1$s</string>
+    <string name="fd_st_touch_changed">터치 방식을 바꿨습니다: %1$s</string>
+    <string name="fd_st_quality_changed">화질을 바꿨습니다: %1$s</string>
+    <string name="fd_st_quality_fixed">화질: 설정에서 정한 값</string>
+    <string name="fd_st_zoom">확대 풀기</string>
+    <string name="fd_st_zoom_none">확대 풀기, 지금 확대하지 않음</string>
+    <string name="fd_st_zoom_now">확대 풀기, 지금 %1$.1f배</string>
+    <string name="fd_st_zoomed">확대 %1$.1f배</string>
+    <string name="fd_st_refit">다시 맞추기</string>
+    <string name="fd_st_place">도구 자리</string>
+    <string name="fd_st_connected">연결됨</string>
+    <string name="fd_st_weak">연결 약함</string>
+    <string name="fd_st_busy">다시 연결 중</string>
+    <string name="fd_st_mods_on">%1$s 켜짐</string>
+    <string name="fd_st_handle_desc">%1$s. %2$s, %3$s, %4$s</string>
+    <string name="fd_st_pad">트랙패드</string>
+    <string name="fd_st_pad_hint">끌면 커서가 움직이고, 두 손가락은 스크롤입니다.</string>
+    <string name="fd_st_place_phone">접은 화면에만 적용합니다. 다른 화면은 따로 기억합니다.</string>
+    <string name="fd_st_place_fold">펼친 화면에만 적용합니다. 다른 화면은 따로 기억합니다.</string>
+    <string name="fd_st_place_tab">태블릿에만 적용합니다. 다른 화면은 따로 기억합니다.</string>
+    <string name="fd_st_side">도구를 놓을 쪽</string>
+    <string name="fd_st_side_fold">화살표와 키보드를 놓을 쪽</string>
+    <string name="fd_st_side_tab">도구를 놓을 쪽 (펜을 쥐는 손의 반대쪽)</string>
+    <string name="fd_st_level">높이</string>
+    <string name="fd_st_side_left">왼쪽</string>
+    <string name="fd_st_side_right">오른쪽</string>
+    <string name="fd_st_level_top">위</string>
+    <string name="fd_st_level_mid">보통</string>
+    <string name="fd_st_level_bottom">아래</string>
+    <string name="fd_st_selected">선택됨</string>
+    <string name="fd_st_not_selected">선택 안 됨</string>
+    <string name="fd_st_done">마침</string>
+    <string name="fd_st_off_title">연결을 끊을까요?</string>
+    <string name="fd_st_off_msg">PC에 만든 이 화면만 사라집니다. 열어 둔 프로그램은 PC에 남습니다.</string>
+    <string name="fd_st_off_stay">계속 쓰기</string>
+    <string name="fd_st_hint">단추를 길게 누르면 이름이 나옵니다.</string>
+    <string name="fd_st_old_folded">이전 화면입니다. 접은 화면을 받는 중</string>
+    <string name="fd_st_old_unfolded">이전 화면입니다. 펼친 화면을 받는 중</string>
+    <string name="fd_st_old_new">이전 화면입니다. 새 화면을 받는 중</string>
+    <string name="fd_st_wait_new">새 화면을 받은 뒤에 눌러 주세요.</string>
+</resources>

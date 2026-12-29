@@ -86,6 +86,8 @@ public final class GestureController {
     private final Map<Integer, Pointer> pointers = new LinkedHashMap<>();
     private Phase phase = Phase.IDLE;
     private boolean trackpadMode;
+    /** 영상 밖에 따로 있는 트랙패드의 입력인가. */
+    private boolean detachedPad;
 
     // 마지막으로 PC에 보낸 위치(휠을 위한 이동은 제외)
     private boolean hasLast;
@@ -129,6 +131,15 @@ public final class GestureController {
         }
         abort();
         trackpadMode = enabled;
+    }
+
+    /**
+     * 영상과 떨어진 트랙패드에 쓴다. 트랙패드 모드의 규칙을 그대로 쓰되, 손가락 위치가 영상 위의 자리가
+     * 아니므로 두 손가락 끌기는 늘 휠이고 확대는 커서를 중심으로 한다.
+     */
+    public void setDetachedPad() {
+        setTrackpadMode(true);
+        detachedPad = true;
     }
 
     public boolean isTrackpadMode() {
@@ -259,6 +270,16 @@ public final class GestureController {
         hasLast = true;
         lastX = x;
         lastY = y;
+    }
+
+    /** 영상 자리의 크기가 바뀌면 기억한 위치도 같은 비율로 바꾼다. */
+    public void contentResized(float ratioX, float ratioY) {
+        lastX *= ratioX;
+        lastY *= ratioY;
+        tapContentX *= ratioX;
+        tapContentY *= ratioY;
+        downContentX *= ratioX;
+        downContentY *= ratioY;
     }
 
     // ---- 한 손가락 ----
@@ -409,7 +430,7 @@ public final class GestureController {
         if (spread >= moved) {
             beginPinch(startDistance, slop);
         } else {
-            phase = transform.canPan() ? Phase.PAN : Phase.TWO_WHEEL;
+            phase = transform.canPan() && !detachedPad ? Phase.PAN : Phase.TWO_WHEEL;
             if (phase == Phase.TWO_WHEEL) {
                 pointWheel();
             }
@@ -449,6 +470,13 @@ public final class GestureController {
         float cx = centerX();
         float cy = centerY();
         float distance = Math.max(1f, fingerDistance());
+        if (detachedPad) {
+            transform.zoomBy(distance / Math.max(1f, prevDistance),
+                    transform.toScreenX(getLastContentX()), transform.toScreenY(getLastContentY()));
+            prevDistance = distance;
+            output.transformChanged();
+            return;
+        }
         // 이전 중심에서 확대한 뒤 옮겨야 손가락 아래의 내용이 손가락을 따라온다.
         transform.zoomBy(distance / Math.max(1f, prevDistance), prevCenterX, prevCenterY);
         transform.panBy(cx - prevCenterX, cy - prevCenterY);
