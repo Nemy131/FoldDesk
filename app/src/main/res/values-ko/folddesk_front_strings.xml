@@ -330,4 +330,44 @@
     <string name="ff_icon_quality_auto">화질: 자동</string>
     <string name="ff_icon_quality_high">화질: 고화질</string>
     <string name="ff_icon_quality_saver">화질: 데이터 절약</string>
+
+    <!-- 새 버전 -->
+    <string name="ff_update_title">새 버전 %1$s</string>
+    <string name="ff_update_available">받을 수 있습니다. 크기는 %1$s입니다.</string>
+    <string name="ff_update_downloading">받는 중 %1$d%%</string>
+    <string name="ff_update_ready">받아 두었습니다. 설치하면 앱이 닫힙니다.</string>
+    <string name="ff_update_installing">설치하는 중입니다. 끝나면 앱이 닫힙니다. 다시 열어 주세요.</string>
+    <string name="ff_update_confirm">시스템의 설치 확인이 남았습니다. 단추를 누르면 확인 창이 나옵니다.</string>
+    <string name="ff_update_waiting">설치 결과가 아직 오지 않았습니다. 확인 창에 답하지 않았으면 단추를 눌러 다시 여세요.</string>
+    <string name="ff_update_after_check">새 버전을 확인하는 중입니다. 끝나면 이어서 합니다.</string>
+    <string name="ff_update_no_connect">새 버전을 설치하는 중이라 연결하지 않았습니다. 설치가 끝나면 앱이 닫힙니다.</string>
+    <string name="ff_update_permission">이 앱의 설치 허용이 꺼져 있습니다. 설정에서 허용한 뒤 다시 눌러 주세요.</string>
+    <string name="ff_update_held">PC 화면이 열려 있거나 PC를 등록하는 중이라 멈췄습니다. 끝난 뒤 다시 눌러 주세요.</string>
+    <string name="ff_update_cancelled">설치가 취소됐습니다. 받은 파일은 그대로 있습니다.</string>
+    <string name="ff_update_fail_cut">파일을 끝까지 받지 못했습니다. 인터넷 연결을 확인해 주세요.</string>
+    <string name="ff_update_fail_http">GitHub가 파일을 주지 않았습니다. 받은 오류 번호: %1$d</string>
+    <string name="ff_update_fail_download">새 버전을 받지 못했습니다. 다시 시도해 주세요.</string>
+    <string name="ff_update_fail_changed">받은 파일이 배포된 파일과 다릅니다. 파일은 지웠습니다.</string>
+    <string name="ff_update_fail_other">받은 파일이 이 앱의 새 버전이 아닙니다. 파일은 지웠습니다.</string>
+    <string name="ff_update_fail_signer">받은 파일의 서명이 지금 앱과 다릅니다. 파일은 지웠습니다.</string>
+    <string name="ff_update_fail_space">저장 공간이 모자랍니다. 공간을 비운 뒤 다시 시도해 주세요.</string>
+    <string name="ff_update_fail_refused">기기가 이 파일을 받아들이지 않아 지웠습니다. 받은 오류 번호: %1$d</string>
+    <string name="ff_update_fail_install">설치하지 못했습니다. 받은 오류 번호: %1$d</string>
+    <string name="ff_update_fail_start">설치를 시작하지 못했습니다.</string>
+    <string name="ff_update_get">새 버전 받기</string>
+    <string name="ff_update_install">새 버전 설치</string>
+    <string name="ff_set_auto_update">새 버전 자동 확인</string>
+    <string name="ff_set_auto_update_detail">첫 화면에서 6시간에 한 번 확인합니다. 데이터 요금이 나올 수 있는 네트워크에서는 알리기만 하고, 그 밖에는 받아 둡니다. 설치는 직접 누를 때만 합니다.</string>
+    <string name="ff_set_check_update">새 버전 지금 확인</string>
+    <string name="ff_set_check_update_detail">지금 버전은 %1$s입니다.</string>
+    <string name="ff_update_check">확인</string>
+    <string name="ff_update_checking">확인하는 중</string>
+    <string name="ff_update_found">새 버전이 있습니다(%1$s). 첫 화면에서 받거나 설치할 수 있습니다.</string>
+    <string name="ff_update_none">지금 버전 %1$s보다 새로운 버전이 없습니다.</string>
+    <string name="ff_update_no_file">새 버전(%1$s)이 올라왔지만 받을 수 있는 파일이 없습니다.</string>
+    <string name="ff_update_check_offline">새 버전을 확인하지 못했습니다. 인터넷 연결을 확인해 주세요.</string>
+    <string name="ff_update_check_http">새 버전을 확인하지 못했습니다. GitHub에서 받은 오류 번호: %1$d</string>
+    <string name="ff_update_check_unreadable">새 버전을 확인하지 못했습니다. 받은 내용을 읽을 수 없습니다.</string>
+    <string name="ff_update_check_failed">새 버전을 확인하지 못했습니다. 다시 시도해 주세요.</string>
+    <string name="ff_update_check_held">PC 화면이 열려 있거나 PC를 등록하는 중에는 확인하지 않습니다.</string>
 </resources>

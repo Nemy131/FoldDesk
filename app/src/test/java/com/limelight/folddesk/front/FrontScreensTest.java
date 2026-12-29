@@ -25,6 +25,8 @@ import com.limelight.AppView;
 import com.limelight.Game;
 import com.limelight.PcView;
 import com.limelight.R;
+import com.limelight.folddesk.update.FakeGitHub;
+import com.limelight.folddesk.update.Updater.Phase;
 import com.limelight.grid.AppGridAdapter;
 import com.limelight.nvstream.http.ComputerDetails.State;
 import com.limelight.nvstream.http.NvApp;
@@ -101,6 +103,7 @@ public class FrontScreensTest {
         shadowOf(context.getPackageManager()).setSystemFeature(PackageManager.FEATURE_SENSOR_HINGE_ANGLE, foldable);
         context.getSharedPreferences("GlPreferences", 0).edit().putString("Renderer", "test")
                 .putString("Fingerprint", Build.FINGERPRINT).apply();
+        FakeGitHub.reset(context);
 
         home(context);
         pair();
@@ -136,9 +139,13 @@ public class FrontScreensTest {
         home.updateComputer(FrontStateTest.pc("pc-2", "작업실에 있는 아주 긴 이름의 컴퓨터", State.OFFLINE, PairState.PAIRED));
         home.loaded();
         shoot("home-tip", home);
+        find(home.getWindow().getDecorView(), UpdateCard.class).show(
+                FakeGitHub.state(Phase.READY, 0, 0, 0, true));
+        shoot("home-tip-update", home);
         FrontPrefs.main(context).edit().putBoolean(FrontPrefs.FOLD_TIP_SEEN, true).apply();
         home.rebuild();
         shoot("home", home);
+        updates(home);
         home.showPcSheet();
         shoot("sheet-pc", home.currentSheet());
         PcActions.confirmDelete(home, null, FrontStateTest.pc("pc-1", "A", State.ONLINE, PairState.PAIRED), null, null);
@@ -153,6 +160,28 @@ public class FrontScreensTest {
         FrontPrefs.setLastPc(context, "pc-2");
         home.updateComputer(FrontStateTest.pc("pc-2", "작업실에 있는 아주 긴 이름의 컴퓨터", State.OFFLINE, PairState.PAIRED));
         shoot("home-long", home);
+    }
+
+    /** 새 버전 카드의 모습들 */
+    private void updates(HomeActivity home) throws Exception {
+        UpdateCard card = find(home.getWindow().getDecorView(), UpdateCard.class);
+        card.show(FakeGitHub.state(Phase.AVAILABLE, 0, 0, 0, false));
+        shoot("home-update-available", home);
+        card.show(FakeGitHub.state(Phase.DOWNLOADING, 42, 0, 0, false));
+        shoot("home-update-downloading", home);
+        card.show(FakeGitHub.state(Phase.READY, 0, 0, 0, true));
+        shoot("home-update-ready", home);
+        card.show(FakeGitHub.state(Phase.READY, 0, R.string.ff_update_held, 0, true));
+        shoot("home-update-held", home);
+        card.show(FakeGitHub.state(Phase.INSTALLING, 0, 0, 0, false));
+        shoot("home-update-installing", home);
+        card.show(FakeGitHub.state(Phase.CONFIRM, 0, R.string.ff_update_waiting, 0, true));
+        shoot("home-update-waiting", home);
+        card.show(FakeGitHub.state(Phase.READY, 0, R.string.ff_update_after_check, 0, true));
+        shoot("home-update-after-check", home);
+        card.show(FakeGitHub.state(Phase.FAILED, 0, R.string.ff_update_fail_refused, 4, false));
+        shoot("home-update-failed", home);
+        home.rebuild();
     }
 
     private void pair() throws Exception {
@@ -193,6 +222,26 @@ public class FrontScreensTest {
     private void settings() throws Exception {
         SettingsActivity settings = Robolectric.buildActivity(StreamSettings.class).setup().get();
         shoot("settings", settings);
+        boolean cover = DeviceShape.layout(settings) == DeviceShape.COVER;
+        if (cover) {
+            settings.showMore(true);
+        }
+        View root = settings.getWindow().getDecorView();
+        shoot("settings-update", root);
+        ArrayList<View> found = new ArrayList<>();
+        root.findViewsWithText(found, settings.getString(R.string.ff_set_auto_update), View.FIND_VIEWS_WITH_TEXT);
+        View row = found.get(0);
+        while (!(row.getParent().getParent().getParent() instanceof ScrollView)) {
+            row = (View) row.getParent();
+        }
+        ScrollView scroll = (ScrollView) row.getParent().getParent().getParent();
+        Rect at = bounds(scroll, found.get(0));
+        scroll.scrollTo(0, scroll.getScrollY() + at.top - 60 * dpi / 160);
+        shoot("settings-update", root);
+        scroll.scrollTo(0, 0);
+        if (cover) {
+            settings.showMore(false);
+        }
         if (DeviceShape.layout(settings) == DeviceShape.COVER) {
             settings.showMore(true);
             shoot("settings-more", settings);
@@ -261,7 +310,7 @@ public class FrontScreensTest {
         check(name, root, root, buttons);
         for (int i = 0; i < buttons.size(); i++) {
             for (int j = i + 1; j < buttons.size(); j++) {
-                Rect a = bounds(root, buttons.get(i)), b = bounds(root, buttons.get(j));
+                Rect a = visible(root, buttons.get(i)), b = visible(root, buttons.get(j));
                 if (a.intersect(b) && a.width() > 1 && a.height() > 1) {
                     problems.add(name + ": 겹침 " + label(buttons.get(i)) + " / " + label(buttons.get(j)));
                 }
@@ -336,6 +385,17 @@ public class FrontScreensTest {
                 check(name, root, ((ViewGroup) view).getChildAt(i), buttons);
             }
         }
+    }
+
+    /** 스크롤해서 가려진 부분을 뺀 자리 */
+    private static Rect visible(View root, View view) {
+        Rect rect = bounds(root, view);
+        for (Object at = view.getParent(); at instanceof View && at != root; at = ((View) at).getParent()) {
+            if (at instanceof ScrollView && !rect.intersect(bounds(root, (View) at))) {
+                return new Rect();
+            }
+        }
+        return rect;
     }
 
     private static Rect bounds(View root, View view) {

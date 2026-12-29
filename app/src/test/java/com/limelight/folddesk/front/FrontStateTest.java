@@ -22,6 +22,7 @@ import android.view.View;
 
 import com.limelight.PcView;
 import com.limelight.R;
+import com.limelight.folddesk.update.FakeGitHub;
 import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.nvstream.http.PairingManager.PairState;
 import com.limelight.preferences.StreamSettings;
@@ -60,6 +61,7 @@ public class FrontStateTest {
         context = RuntimeEnvironment.getApplication();
         context.getSharedPreferences("GlPreferences", 0).edit().putString("Renderer", "test")
                 .putString("Fingerprint", Build.FINGERPRINT).apply();
+        FakeGitHub.reset(context);
     }
 
     // ---- 설정 ----

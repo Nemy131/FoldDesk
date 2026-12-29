@@ -24,6 +24,7 @@ import com.limelight.R;
 import com.limelight.binding.PlatformBinding;
 import com.limelight.computers.ComputerManagerService.ComputerManagerBinder;
 import com.limelight.folddesk.ui.FdUi;
+import com.limelight.folddesk.update.Updater;
 import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.nvstream.http.NvHTTP;
 import com.limelight.nvstream.http.PairingManager;
@@ -129,6 +130,7 @@ public final class PairActivity extends FrontActivity {
     @Override
     protected void onDestroy() {
         link.unbind();
+        Updater.hold(this, false);
         super.onDestroy();
     }
 
@@ -376,6 +378,11 @@ public final class PairActivity extends FrontActivity {
 
     // ---- 등록 ----
 
+    private void setPairing(boolean on) {
+        pairing = on;
+        Updater.hold(this, on);
+    }
+
     private void choose(ComputerDetails computer) {
         ComputerManagerBinder binder = link.get();
         if (pairing || binder == null) {
@@ -387,7 +394,7 @@ public final class PairActivity extends FrontActivity {
             fail(Failure.Kind.OFFLINE, computer, null);
             return;
         }
-        pairing = true;
+        setPairing(true);
         // 이미 등록되어 있는지 먼저 물어보므로 숫자는 그 뒤에 나온다
         if (foundList != null) {
             say(getString(R.string.ff_asking_pc, computer.name));
@@ -448,7 +455,7 @@ public final class PairActivity extends FrontActivity {
             if (isDestroyed() || isFinishing()) {
                 return;
             }
-            pairing = false;
+            setPairing(false);
             if (result == null) {
                 paired(computer);
             } else {
@@ -482,7 +489,7 @@ public final class PairActivity extends FrontActivity {
         if (isDestroyed() || isFinishing()) {
             return;
         }
-        pairing = true;
+        setPairing(true);
         pin = digits;
         hideNotice();
         // 화면이 꺼지면 네트워크가 끊겨 등록이 멈춘다

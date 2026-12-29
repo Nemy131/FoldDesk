@@ -23,6 +23,7 @@ import com.limelight.binding.crypto.AndroidCryptoProvider;
 import com.limelight.computers.ComputerManagerService.ComputerManagerBinder;
 import com.limelight.folddesk.StreamSizing;
 import com.limelight.folddesk.ui.FdUi;
+import com.limelight.folddesk.update.Updater;
 import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.nvstream.http.NvApp;
 import com.limelight.nvstream.http.NvHTTP;
@@ -110,6 +111,12 @@ public class HomeActivity extends FrontActivity {
     private long shownPicture;
     private TextView status, network, size;
     private DesktopPreview preview;
+    private UpdateCard update;
+    private final Runnable updateChanged = () -> {
+        if (update != null) {
+            update.show(Updater.get(this).state());
+        }
+    };
 
     // ---- 시작 ----
 
@@ -209,11 +216,18 @@ public class HomeActivity extends FrontActivity {
             quiet();
             refresh();
         }
+        Updater updater = Updater.get(this);
+        updater.addListener(updateChanged);
+        updater.resume(this);
+        updateChanged.run();
     }
 
     @Override
     protected void onPause() {
         super.onPause();
+        Updater updater = Updater.get(this);
+        updater.pause(this);
+        updater.removeListener(updateChanged);
         foreground = false;
         firstRunShown = false;
         // 다른 화면으로 간 뒤에 갑자기 연결되지 않게 한다
@@ -357,7 +371,7 @@ public class HomeActivity extends FrontActivity {
 
     void openDesktop() {
         ComputerDetails current = current();
-        if (current == null) {
+        if (current == null || isUpdating()) {
             return;
         }
         if (finding != null && finding.uuid.equals(current.uuid)) {
@@ -472,7 +486,19 @@ public class HomeActivity extends FrontActivity {
         }
     }
 
+    /** 앱을 바꾸는 중이면 연결해도 곧 끊기므로 알리고 연결하지 않는다. */
+    private boolean isUpdating() {
+        if (!Updater.get(this).isInstalling()) {
+            return false;
+        }
+        say(getString(R.string.ff_update_no_connect));
+        return true;
+    }
+
     private void startStream(ComputerDetails details, NvApp app) {
+        if (isUpdating()) {
+            return;
+        }
         ComputerManagerBinder binder = link.get();
         if (binder == null) {
             say(getString(R.string.error_manager_not_running));
@@ -617,6 +643,7 @@ public class HomeActivity extends FrontActivity {
     protected void build() {
         ComputerDetails pc = current();
         status = null;
+        update = null;
         shownUuid = pc == null ? null : pc.uuid;
         shownName = pc == null ? null : String.valueOf(pc.name);
         shownPicture = 0;
@@ -685,21 +712,37 @@ public class HomeActivity extends FrontActivity {
         }
         card.addView(info);
 
+        // 새 버전이 없으면 자리를 차지하지 않는다
+        update = new UpdateCard(this, calm(this::actOnUpdate));
+        update.show(Updater.get(this).state());
+
         LinearLayout in = tab ? FrontUi.line(this) : FrontUi.column(this);
         in.setClipToPadding(false);
         int side = FdUi.dp(this, tab ? 28 : cover ? 16 : 24);
         in.setPadding(side, FdUi.dp(this, tab ? 8 : 4), side, FdUi.dp(this, tab ? 28 : cover ? 18 : 24));
         if (tab) {
-            in.addView(card, FrontUi.lp(0, FrontUi.MATCH, 1));
+            LinearLayout left = FrontUi.column(this);
+            left.addView(update);
+            left.addView(card, FrontUi.lp(FrontUi.MATCH, 0, 1));
+            in.addView(left, FrontUi.lp(0, FrontUi.MATCH, 1));
             LinearLayout.LayoutParams at = FrontUi.lp(FdUi.dp(this, 92), FrontUi.WRAP, 0);
             at.setMarginStart(FdUi.dp(this, 18));
             at.gravity = Gravity.BOTTOM;
             in.addView(menu(true), at);
         } else {
+            in.addView(update);
             in.addView(card, FrontUi.lp(FrontUi.MATCH, 0, 1));
             in.addView(menu(false), FrontUi.lp(this, FrontUi.MATCH, FrontUi.WRAP, 12));
         }
         return FrontUi.scroll(this, in);
+    }
+
+    private void actOnUpdate() {
+        // 설치하다가 갑자기 연결되지 않게 한다
+        setPending(null);
+        finding = null;
+        refresh();
+        Updater.get(this).act();
     }
 
     private View menu(boolean tall) {

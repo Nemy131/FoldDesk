@@ -330,4 +330,44 @@
     <string name="ff_icon_quality_auto">Quality: auto</string>
     <string name="ff_icon_quality_high">Quality: high</string>
     <string name="ff_icon_quality_saver">Quality: data saver</string>
+
+    <!-- 새 버전 -->
+    <string name="ff_update_title">New version %1$s</string>
+    <string name="ff_update_available">Ready to download. Size: %1$s.</string>
+    <string name="ff_update_downloading">Downloading %1$d%%</string>
+    <string name="ff_update_ready">Downloaded. Installing closes the app.</string>
+    <string name="ff_update_installing">Installing. The app closes when it is done. Please open it again.</string>
+    <string name="ff_update_confirm">The system still needs your confirmation. Press the button to see it.</string>
+    <string name="ff_update_waiting">There is no installation result yet. If you did not answer the confirmation, press the button to open it again.</string>
+    <string name="ff_update_after_check">Checking for new versions. This continues when the check is done.</string>
+    <string name="ff_update_no_connect">Not connected because a new version is being installed. The app closes when it is done.</string>
+    <string name="ff_update_permission">This app is not allowed to install apps. Allow it in settings, then press again.</string>
+    <string name="ff_update_held">Paused because the PC screen is open or a PC is being registered. Press again when that is done.</string>
+    <string name="ff_update_cancelled">The installation was cancelled. The downloaded file is still here.</string>
+    <string name="ff_update_fail_cut">The download did not finish. Please check your internet connection.</string>
+    <string name="ff_update_fail_http">GitHub did not send the file. Error number received: %1$d</string>
+    <string name="ff_update_fail_download">Could not download the new version. Please try again.</string>
+    <string name="ff_update_fail_changed">The downloaded file differs from the published one. It was deleted.</string>
+    <string name="ff_update_fail_other">The downloaded file is not a newer version of this app. It was deleted.</string>
+    <string name="ff_update_fail_signer">The downloaded file is signed differently from this app. It was deleted.</string>
+    <string name="ff_update_fail_space">There is not enough storage. Free some space and try again.</string>
+    <string name="ff_update_fail_refused">The device did not accept this file, so it was deleted. Error number received: %1$d</string>
+    <string name="ff_update_fail_install">Could not install. Error number received: %1$d</string>
+    <string name="ff_update_fail_start">Could not start the installation.</string>
+    <string name="ff_update_get">Download new version</string>
+    <string name="ff_update_install">Install new version</string>
+    <string name="ff_set_auto_update">Check for new versions</string>
+    <string name="ff_set_auto_update_detail">Checks once every 6 hours on the first screen. On networks that may cost money it only tells you; otherwise it downloads the file. It installs only when you press the button.</string>
+    <string name="ff_set_check_update">Check for a new version now</string>
+    <string name="ff_set_check_update_detail">This is version %1$s.</string>
+    <string name="ff_update_check">Check</string>
+    <string name="ff_update_checking">Checking</string>
+    <string name="ff_update_found">New version %1$s is available. You can download or install it on the first screen.</string>
+    <string name="ff_update_none">There is no version newer than %1$s.</string>
+    <string name="ff_update_no_file">New version %1$s exists, but it has no file this app can download.</string>
+    <string name="ff_update_check_offline">Could not check for a new version. Please check your internet connection.</string>
+    <string name="ff_update_check_http">Could not check for a new version. Error number from GitHub: %1$d</string>
+    <string name="ff_update_check_unreadable">Could not check for a new version. The answer could not be read.</string>
+    <string name="ff_update_check_failed">Could not check for a new version. Please try again.</string>
+    <string name="ff_update_check_held">New versions are not checked while the PC screen is open or a PC is being registered.</string>
 </resources>

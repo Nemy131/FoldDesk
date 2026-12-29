@@ -32,6 +32,7 @@ import com.limelight.binding.video.MediaCodecHelper;
 import com.limelight.folddesk.front.SettingsCatalog.Group;
 import com.limelight.folddesk.front.SettingsCatalog.Item;
 import com.limelight.folddesk.ui.FdUi;
+import com.limelight.folddesk.update.Updater;
 import com.limelight.preferences.GlPreferences;
 import com.limelight.preferences.PreferenceConfiguration;
 import com.limelight.utils.UiHelper;
@@ -61,6 +62,7 @@ public class SettingsActivity extends FrontActivity {
     private float maxFps;
     private boolean hdrBroken, more;
     private String firstLanguage;
+    private final Runnable updateChanged = this::refresh;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -72,6 +74,19 @@ public class SettingsActivity extends FrontActivity {
         readDisplay();
         updateBack();
         rebuild();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        Updater.get(this).addListener(updateChanged);
+        refresh();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        Updater.get(this).removeListener(updateChanged);
     }
 
     @Override
@@ -285,6 +300,9 @@ public class SettingsActivity extends FrontActivity {
                 if (SettingsCatalog.PLACE.equals(item.key)) {
                     return placeText();
                 }
+                if (SettingsCatalog.CHECK_UPDATE.equals(item.key)) {
+                    return getString(Updater.get(this).isChecking() ? R.string.ff_update_checking : R.string.ff_update_check);
+                }
                 return getString(SettingsCatalog.FOLD_TIP.equals(item.key) ? R.string.ff_foldtip_how
                         : R.string.ff_set_reset_buttons_value);
             default:
@@ -322,6 +340,8 @@ public class SettingsActivity extends FrontActivity {
                 return getString(isEnabled(item) ? item.detail : R.string.ff_set_bitrate_auto);
             case SettingsCatalog.HDR:
                 return getString(hdrBroken ? R.string.ff_set_hdr_broken : item.detail);
+            case SettingsCatalog.CHECK_UPDATE:
+                return getString(item.detail, Updater.installedVersion(this));
             default:
                 return item.detail == 0 ? null : getString(item.detail);
         }
@@ -375,6 +395,8 @@ public class SettingsActivity extends FrontActivity {
                     showPlace();
                 } else if (SettingsCatalog.FOLD_TIP.equals(item.key)) {
                     PcActions.foldTip(this);
+                } else if (SettingsCatalog.CHECK_UPDATE.equals(item.key)) {
+                    Updater.get(this).checkNow((text, value) -> say(getString(text, value)));
                 } else {
                     resetButtons();
                 }

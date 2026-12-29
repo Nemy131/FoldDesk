@@ -15,6 +15,7 @@ import com.limelight.folddesk.TextFieldProbe;
 import com.limelight.folddesk.ToolLayout;
 import com.limelight.folddesk.TouchSplitter;
 import com.limelight.folddesk.ViewportTransform;
+import com.limelight.folddesk.update.Updater;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.preference.PreferenceManager;
@@ -292,6 +293,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        Updater.hold(this, true);
 
         UiHelper.setLocale(this);
 
@@ -1196,6 +1198,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        Updater.hold(this, false);
 
         if (controllerHandler != null) {
             controllerHandler.destroy();

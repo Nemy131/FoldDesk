@@ -27,6 +27,7 @@ final class SettingsCatalog {
     static final String RESET_BUTTONS = "action_reset_osc";
     static final String PLACE = "action_place";
     static final String FOLD_TIP = "action_fold_tip";
+    static final String CHECK_UPDATE = "action_check_update";
 
     static final class Item {
         final String key;
@@ -224,6 +225,10 @@ final class SettingsCatalog {
                 R.string.summary_enable_post_stream_toast, false));
         app.items.add(toggle(FrontPrefs.LAST_SCREEN, R.string.ff_set_last_screen, R.string.ff_set_last_screen_detail,
                 false));
+        app.items.add(toggle(FrontPrefs.AUTO_UPDATE, R.string.ff_set_auto_update, R.string.ff_set_auto_update_detail,
+                true));
+        app.items.add(new Item(CHECK_UPDATE, Type.ACTION, R.string.ff_set_check_update,
+                R.string.ff_set_check_update_detail));
         groups.add(app);
 
         Group pad = new Group(R.string.ff_group_gamepad, R.drawable.fdi_game,

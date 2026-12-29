@@ -26,6 +26,7 @@ public final class HelpIconsActivity extends FrontActivity {
             {R.drawable.fdi_gear, R.string.ff_settings}, {R.drawable.fdi_info, R.string.ff_details},
             {R.drawable.fdi_left, R.string.ff_back}, {R.drawable.fdi_close, R.string.ff_close},
             {R.drawable.fdi_check, R.string.ff_done}, {R.drawable.fdi_exit, R.string.ff_icon_exit},
+            {R.drawable.fdi_get, R.string.ff_update_get}, {R.drawable.fdi_install, R.string.ff_update_install},
     };
     private static final int[][] REMOTE = {
             {R.drawable.fdi_swap, R.string.ff_icon_swap}, {R.drawable.fdi_task, R.string.ff_icon_task},

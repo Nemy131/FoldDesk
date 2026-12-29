@@ -1,6 +1,7 @@
 package com.limelight;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
@@ -12,6 +13,7 @@ import android.preference.PreferenceManager;
 import android.view.PixelCopy;
 import android.view.SurfaceHolder;
 
+import com.limelight.folddesk.update.FakeGitHub;
 import com.limelight.nvstream.NvConnection;
 import com.limelight.nvstream.NvConnectionListener;
 import com.limelight.nvstream.av.audio.AudioRenderer;
@@ -21,6 +23,7 @@ import org.junit.Before;
 import org.junit.Test;
 import org.robolectric.Robolectric;
 import org.robolectric.RuntimeEnvironment;
+import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
@@ -143,6 +146,15 @@ public class GameFirstConnectionTest extends GameTestBase {
         idle(600);
         assertEquals(2, FakeConnection.starts);
         assertEquals(1, FakeConnection.running);
+    }
+
+    @Test
+    public void updatesAreBlockedUntilTheScreenIsGone() {
+        FakeGitHub.reset(RuntimeEnvironment.getApplication());
+        ActivityController<Game> second = Robolectric.buildActivity(Game.class).create();
+        assertTrue(FakeGitHub.isHeld());
+        second.destroy();
+        assertFalse(FakeGitHub.isHeld());
     }
 
     @Test

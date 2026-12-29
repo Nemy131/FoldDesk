@@ -11,6 +11,7 @@ public final class FrontPrefs {
     public static final String NOW_SLOT = "folddesk_now_slot";
     public static final String AUTO_CONNECT = "folddesk_auto_connect";
     public static final String LAST_SCREEN = "folddesk_last_screen";
+    public static final String AUTO_UPDATE = "folddesk_auto_update";
     public static final String FOLD_TIP_SEEN = "folddesk_fold_tip_seen";
     /** Game.java의 PREF_QUALITY와 같은 이름과 값 (0 자동, 1 고화질, 2 데이터 절약) */
     public static final String QUALITY = "folddesk_quality";

@@ -25,6 +25,8 @@ import com.limelight.PcView;
 import com.limelight.R;
 import com.limelight.computers.ComputerManagerListener;
 import com.limelight.computers.ComputerManagerService;
+import com.limelight.folddesk.update.FakeGitHub;
+import com.limelight.folddesk.update.Updater;
 import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.nvstream.http.ComputerDetails.State;
 import com.limelight.nvstream.http.NvHTTP;
@@ -139,6 +141,7 @@ public class FrontFlowTest {
         context = RuntimeEnvironment.getApplication();
         context.getSharedPreferences("GlPreferences", 0).edit().putString("Renderer", "test")
                 .putString("Fingerprint", Build.FINGERPRINT).apply();
+        FakeGitHub.reset(context);
         manager = new Manager(new ComputerManagerService());
         shadowOf(RuntimeEnvironment.getApplication()).setComponentNameAndServiceForBindService(
                 new ComponentName(context, ComputerManagerService.class), manager);
@@ -482,6 +485,35 @@ public class FrontFlowTest {
         home.newIntent(forged);
         assertFalse(((HomeActivity) home.get()).isWaiting());
         assertEquals("pc-1", FrontPrefs.lastPc(context));
+    }
+
+    @Test
+    public void installingAnUpdateKeepsHomeFromConnecting() throws Exception {
+        ComputerDetails pc = add("pc-1", "ONE", State.ONLINE, PairState.PAIRED);
+        pc.state = State.UNKNOWN;
+        FrontPrefs.setLastPc(context, "pc-1");
+        HomeActivity home = home(LAUNCHER).get();
+        idle(1000);
+        // PC의 답을 기다리는 사이에 설치가 시작됐다
+        home.openDesktop();
+        assertTrue(home.isWaiting());
+        updateIs(Updater.Phase.INSTALLING);
+        pc.state = State.ONLINE;
+        home.updateComputer(pc);
+        assertFalse(home.isWaiting());
+        assertNull(next());
+        assertTrue(shows(home, R.string.ff_update_no_connect));
+        home.openDesktop();
+        assertFalse(home.isWaiting());
+        assertNull(next());
+        // 시스템의 확인을 기다리는 동안은 막지 않는다
+        updateIs(Updater.Phase.CONFIRM);
+        home.openDesktop();
+        assertOpens(Game.class, next());
+    }
+
+    private void updateIs(Updater.Phase phase) {
+        ReflectionHelpers.setField(Updater.get(context), "state", FakeGitHub.state(phase, 0, 0, 0, false));
     }
 
     private HomeActivity askForApps() throws Exception {
