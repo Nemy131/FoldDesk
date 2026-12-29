@@ -67,6 +67,7 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
     private int videoFormat;
     private SurfaceHolder renderTarget;
     private volatile boolean stopping;
+    private volatile boolean renderedFrame;
     private CrashListener crashListener;
     private boolean reportedCrash;
     private int consecutiveCrashCount;
@@ -973,6 +974,7 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
 
                     lastRenderedFrameTimeNanos = frameTimeNanos;
                     activeWindowVideoStats.totalFramesRendered++;
+                    renderedFrame = true;
                 } catch (IllegalStateException ignored) {
                     try {
                         // Try to avoid leaking the output buffer by releasing it without rendering
@@ -1055,6 +1057,7 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
                                 }
 
                                 activeWindowVideoStats.totalFramesRendered++;
+                                renderedFrame = true;
                             }
                             else {
                                 // For balanced frame pacing case, the Choreographer callback will handle rendering.
@@ -1183,6 +1186,11 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
     public void start() {
         startRendererThread();
         startChoreographerThread();
+    }
+
+    // True once the screen got at least one decoded frame
+    public boolean hasRenderedFrame() {
+        return renderedFrame;
     }
 
     // !!! May be called even if setup()/start() fails !!!

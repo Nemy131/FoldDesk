@@ -437,7 +437,10 @@ public final class ToolLayout {
         band(y);
     }
 
-    /** 낮은 창에서 키보드가 떴을 때: 손잡이와 키보드 칸만 고정하고 나머지는 한 줄에서 스크롤한다. */
+    /**
+     * 낮은 창에서 키보드가 떴을 때: 손잡이, 키보드, 창 전환만 고정하고 나머지는 한 줄에서 스크롤한다.
+     * 좁으면 창 전환도 스크롤하는 줄의 맨 앞에 둔다.
+     */
     private void buildRowBand() {
         float h = handleHeight();
         float sw = stripWidth();
@@ -447,7 +450,14 @@ public final class ToolLayout {
         cell(Key.KEYBOARD, x - sw, y, sw, h);
         float room = x - sw - far;
         float cw = big ? 64f : 48f;
-        grid(ALL, far, y, room, h, Math.max(1, (int) ((room - 8f) / cw)), big ? 64f : 54f);
+        List<Key> list = new ArrayList<>(Arrays.asList(ALL));
+        if (room - sw >= 240f) {
+            room -= sw;
+            cell(Key.NOW, x - 2f * sw, y, sw, h);
+        } else {
+            list.add(0, Key.NOW);
+        }
+        grid(list.toArray(new Key[0]), far, y, room, h, Math.max(1, (int) ((room - 8f) / cw)), big ? 64f : 54f);
         stripBase = stripBottom = stripMin = stripMax = visible;
         band(y);
     }

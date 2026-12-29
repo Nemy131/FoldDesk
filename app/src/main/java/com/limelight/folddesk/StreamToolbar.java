@@ -80,6 +80,8 @@ public final class StreamToolbar extends FrameLayout {
         void onHideKeyboard();
     }
 
+    private enum Sheet { PLACE, DISCONNECT, UNSENT }
+
     private static final String PREFS_NAME = "folddesk_toolbar";
     private static final String PREF_HINT_SHOWN = "hint_shown";
     private static final float OVERDRAG = 0.2f;
@@ -104,12 +106,15 @@ public final class StreamToolbar extends FrameLayout {
     private TextView notice;
     private FrameLayout sheet;
     private ScrollView sheetCard;
-    private boolean sheetIsPlace;
+    private Sheet sheetKind;
     private float density;
     private float builtFontScale;
     private int builtDensityDpi;
+    private boolean padTouched;
 
     private ToolLayout layout;
+    /** 배치하는 중인가, 그동안 다시 배치할 일이 생겼는가. */
+    private boolean arranging, arrangeAgain;
     private boolean open;
     private boolean front = true;
     private float offset;
@@ -253,6 +258,24 @@ public final class StreamToolbar extends FrameLayout {
         }
     }
 
+    /** 카메라 구멍, 시스템 막대, 홈 동작이 가린 폭(px). */
+    public Insets getSafeInsets() {
+        return safeInsets;
+    }
+
+    /** 창의 이 자리(px)에 닿은 손가락이 도구 몫인가. 판이 떠 있으면 어디든 도구 몫이다. */
+    public boolean covers(float x, float y) {
+        return getVisibility() == VISIBLE
+                && (sheet != null || (layout != null && layout.covers(x / density, y / density)));
+    }
+
+    /** 영상에 닿은 손가락은 여기도 거쳐 간다. 그 손가락 때문에 누르고 있던 칸이 취소되지 않게 바로 흘린다. */
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent event) {
+        return (event.getActionMasked() != MotionEvent.ACTION_DOWN || covers(event.getX(), event.getY()))
+                && super.dispatchTouchEvent(event);
+    }
+
     /** 도구 자리와 키보드 옆 칸 설정을 다시 읽는다. */
     public void reloadSettings() {
         nowMode = PreferenceManager.getDefaultSharedPreferences(getContext())
@@ -363,10 +386,15 @@ public final class StreamToolbar extends FrameLayout {
         pad.setContentDescription(context.getString(R.string.fd_st_pad));
         pad.setFocusable(NOT_FOCUSABLE);
         pad.setOnTouchListener((v, event) -> {
-            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
                 v.requestUnbufferedDispatch(event);
+                padTouched = true;
             }
-            listener.onPadTouch(event);
+            if (padTouched) {
+                padTouched = action != MotionEvent.ACTION_UP && action != MotionEvent.ACTION_CANCEL;
+                listener.onPadTouch(event);
+            }
             return true;
         });
 
@@ -831,12 +859,69 @@ public final class StreamToolbar extends FrameLayout {
         if (width <= 0 || height <= 0) {
             return;
         }
+        if (arranging) {
+            arrangeAgain = true;
+            return;
+        }
+        arranging = true;
+        try {
+            do {
+                arrangeAgain = false;
+                arrange(width, height);
+            } while (arrangeAgain);
+        } finally {
+            arranging = false;
+        }
+        if (notify) {
+            notifyVideoLayout();
+        }
+    }
+
+    /** 누르고 있던 트랙패드를 취소로 끝낸다. 그 손가락은 다시 누를 때까지 무시한다. */
+    private void cancelPad() {
+        if (padTouched) {
+            padTouched = false;
+            long now = SystemClock.uptimeMillis();
+            MotionEvent cancel = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0f, 0f, 0);
+            listener.onPadTouch(cancel);
+            cancel.recycle();
+        }
+    }
+
+    /**
+     * 누르고 있는데 사라지거나 다른 층으로 옮겨 갈 것을 취소로 끝낸다. 취소는 조합키를 풀어 배치를 다시
+     * 부를 수 있으므로 뷰를 빼기 전에 모두 끝낸다.
+     */
+    private void cancelLeaving(ToolLayout next) {
+        Map<ToolLayout.Key, ViewGroup> parents = new EnumMap<>(ToolLayout.Key.class);
+        for (ToolLayout.Cell cell : next.cells) {
+            parents.put(cell.key, tools);
+        }
+        for (ToolLayout.Cell cell : next.scrollCells) {
+            parents.put(cell.key, scrollContent);
+        }
+        for (SlotView view : new ArrayList<>(slots.values())) {
+            if (view.isTouched() && view.getParent() != parents.get(view.key)) {
+                view.cancelTouch();
+            }
+        }
+        if (next.pad == null) {
+            cancelPad();
+        }
+    }
+
+    private void arrange(int width, int height) {
         ToolLayout.Shape newShape = ToolLayout.shapeOf(width / density, height / density);
         if (newShape != shape) {
+            // 끌던 위치는 이전 모양의 것이므로 새 모양의 위치를 읽기 전에 끝낸다.
+            handle.cancelTouch();
             shape = newShape;
             open = false;
             front = true;
             loadOffset();
+            if (isPlaceSheetShown()) {
+                closeSheet();
+            }
         }
 
         ToolLayout.Input in = new ToolLayout.Input();
@@ -853,10 +938,17 @@ public final class StreamToolbar extends FrameLayout {
         in.modifiers = active.size();
         in.open = open;
         in.front = front;
+        ToolLayout next = ToolLayout.compute(in);
+        cancelLeaving(next);
+        if (arrangeAgain) {
+            return;
+        }
         boolean first = layout == null;
-        layout = ToolLayout.compute(in);
+        layout = next;
 
         List<View> kept = new ArrayList<>();
+        kept.add(tools.ground);
+        tools.place(tools.ground, new Rect(0, 0, width, height));
         for (ToolLayout.Cell cell : layout.cells) {
             View view = cell.key == ToolLayout.Key.HANDLE ? handle : slot(cell.key);
             kept.add(view);
@@ -896,9 +988,6 @@ public final class StreamToolbar extends FrameLayout {
         placeNotice();
         if (sheet != null) {
             sheet.requestLayout();
-        }
-        if (notify) {
-            notifyVideoLayout();
         }
     }
 
@@ -947,6 +1036,13 @@ public final class StreamToolbar extends FrameLayout {
         super.onConfigurationChanged(newConfig);
         // 스트림 액티비티는 글자 크기나 화면이 바뀌어도 다시 만들어지지 않으므로 여기서 다시 만든다.
         if (newConfig.fontScale != builtFontScale || newConfig.densityDpi != builtDensityDpi) {
+            arranging = true;
+            handle.cancelTouch();
+            for (SlotView view : new ArrayList<>(slots.values())) {
+                view.cancelTouch();
+            }
+            cancelPad();
+            arranging = false;
             build();
             layout = null;
             relayout();
@@ -1107,7 +1203,50 @@ public final class StreamToolbar extends FrameLayout {
         second.leftMargin = dp(10);
         buttons.addView(off, second);
         content.addView(buttons, sheetRow(16));
-        showSheet(content, R.string.fd_st_off_title, false);
+        showSheet(content, R.string.fd_st_off_title, Sheet.DISCONNECT);
+    }
+
+    /** 저절로 보내지 않은 글을 보여 주고 묻는다. 밖을 누르거나 뒤로 가면 아무것도 부르지 않는다. */
+    public void showUnsentSheet(String text, Runnable send, Runnable discard) {
+        Context context = getContext();
+        LinearLayout content = sheetContent(R.string.fd_st_unsent_title);
+        TextView message = new TextView(context);
+        FdUi.text(message, 15f, R.color.fd_text_muted);
+        message.setText(R.string.fd_st_unsent_msg);
+        content.addView(message, sheetRow(6));
+        TextView body = new TextView(context);
+        FdUi.text(body, 16f, R.color.fd_text);
+        body.setBackgroundResource(R.drawable.fd_well_bg);
+        body.setPadding(dp(14), dp(12), dp(14), dp(12));
+        body.setText(text);
+        content.addView(body, sheetRow(12));
+
+        LinearLayout buttons = new LinearLayout(context);
+        buttons.addView(textButton(R.string.fd_st_unsent_discard, R.drawable.fd_btn, R.color.fd_text, discard),
+                new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams second = new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f);
+        second.leftMargin = dp(10);
+        buttons.addView(textButton(R.string.fd_st_unsent_send, R.drawable.fd_btn_primary, android.R.color.white, send),
+                second);
+        content.addView(buttons, sheetRow(16));
+        showSheet(content, R.string.fd_st_unsent_title, Sheet.UNSENT);
+    }
+
+    /** 판을 닫고 action을 하는 단추. 판이 뜨는 순간의 누름은 받지 않는다. */
+    private TextView textButton(int text, int background, int color, Runnable action) {
+        TextView button = new TextView(getContext());
+        FdUi.text(button, 16f, color);
+        button.setText(text);
+        button.setGravity(Gravity.CENTER);
+        button.setMinHeight(dp(52));
+        button.setPadding(dp(8), dp(8), dp(8), dp(8));
+        button.setBackgroundResource(background);
+        button.setFocusable(NOT_FOCUSABLE);
+        button.setOnClickListener(FdUi.guarded(v -> {
+            closeSheet();
+            action.run();
+        }));
+        return button;
     }
 
     private void showPlaceSheet() {
@@ -1140,7 +1279,7 @@ public final class StreamToolbar extends FrameLayout {
         LinearLayout.LayoutParams params = sheetRow(16);
         params.height = dp(52);
         content.addView(done, params);
-        showSheet(content, R.string.fd_st_place, true);
+        showSheet(content, R.string.fd_st_place, Sheet.PLACE);
     }
 
     private interface Choice {
@@ -1201,13 +1340,13 @@ public final class StreamToolbar extends FrameLayout {
         return params;
     }
 
-    private void showSheet(View content, int title, boolean place) {
+    private void showSheet(View content, int title, Sheet kind) {
         if (sheet != null) {
             removeView(sheet);
         }
         // 키보드는 판을 가린다.
         listener.onHideKeyboard();
-        sheetIsPlace = place;
+        sheetKind = kind;
         sheetCard = new ScrollView(getContext());
         sheetCard.setBackgroundResource(R.drawable.fd_sheet);
         sheetCard.setClickable(true);
@@ -1236,11 +1375,15 @@ public final class StreamToolbar extends FrameLayout {
     }
 
     boolean isPlaceSheetShown() {
-        return sheet != null && sheetIsPlace;
+        return sheet != null && sheetKind == Sheet.PLACE;
     }
 
     boolean isDisconnectSheetShown() {
-        return sheet != null && !sheetIsPlace;
+        return sheet != null && sheetKind == Sheet.DISCONNECT;
+    }
+
+    boolean isUnsentSheetShown() {
+        return sheet != null && sheetKind == Sheet.UNSENT;
     }
 
     /** 뒤를 어둡게 덮고, 판을 도구 가까이에 놓는다. 밖을 누르면 닫힌다. */
@@ -1301,9 +1444,23 @@ public final class StreamToolbar extends FrameLayout {
     private final class ToolsLayer extends BoxLayer {
         private final Paint fill = new Paint();
         private final Drawable stripBackground;
+        /**
+         * 맨 아래에서 도구 바탕의 터치를 받는 자식. 바탕을 이 층이 직접 받으면 엄지가 바탕에 닿아 있는 동안
+         * 다른 손가락이 칸에 닿지 못한다.
+         */
+        final View ground;
 
         ToolsLayer(Context context) {
             super(context);
+            ground = new View(context) {
+                @Override
+                @SuppressLint("ClickableViewAccessibility")
+                public boolean onTouchEvent(MotionEvent event) {
+                    return event.getActionMasked() != MotionEvent.ACTION_DOWN || covers(event);
+                }
+            };
+            ground.setFocusable(NOT_FOCUSABLE);
+            ground.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
             stripBackground = context.getDrawable(R.drawable.fd_strip);
             setWillNotDraw(false);
         }
@@ -1344,12 +1501,6 @@ public final class StreamToolbar extends FrameLayout {
 
         private boolean covers(MotionEvent event) {
             return layout != null && layout.covers(event.getX() / density, event.getY() / density);
-        }
-
-        @Override
-        @SuppressLint("ClickableViewAccessibility")
-        public boolean onTouchEvent(MotionEvent event) {
-            return event.getActionMasked() != MotionEvent.ACTION_DOWN || covers(event);
         }
 
         @Override

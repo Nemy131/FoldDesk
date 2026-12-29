@@ -162,12 +162,22 @@ public class ToolLayoutTest {
             for (ToolLayout.Key key : ToolLayout.Key.values()) {
                 boolean only = key == ToolLayout.Key.HANDLE || key == ToolLayout.Key.FLIP
                         || key == ToolLayout.Key.LEFT_CLICK || key == ToolLayout.Key.RIGHT_CLICK
-                        // 낮은 창에서는 빼고, 같은 일을 하는 작업 보기가 남는다.
-                        || (key == ToolLayout.Key.NOW && layout.shape != ToolLayout.Shape.FOLD);
+                        // 키보드가 없는 낮은 창에서 자리가 모자랄 때만 빠지고, 같은 일을 하는 작업 보기가 남는다.
+                        || (key == ToolLayout.Key.NOW && layout.shape == ToolLayout.Shape.SHORT && !layout.keyboardShown);
                 assertTrue(name + " " + key, only || keys.contains(key)
                         || (key == ToolLayout.Key.KEYBOARD && layout.shape == ToolLayout.Shape.SHORT));
             }
         });
+    }
+
+    /** 가로로 든 커버에서 글을 쓸 때도 창 전환은 스크롤하지 않고 닿는다. */
+    @Test
+    public void windowSwitchIsFixedAboveTheKeyboardOnALandscapeCover() {
+        for (boolean right : new boolean[]{true, false}) {
+            ToolLayout layout = ToolLayout.compute(input(960, 411, 200, right, true, 1f));
+            assertEquals(ToolLayout.Shape.SHORT, layout.shape);
+            assertNotNull(cell(layout, ToolLayout.Key.NOW));
+        }
     }
 
     private static void collect(ToolLayout layout, Set<ToolLayout.Key> keys) {

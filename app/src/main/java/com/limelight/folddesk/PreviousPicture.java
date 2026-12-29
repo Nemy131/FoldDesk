@@ -45,13 +45,15 @@ public final class PreviousPicture extends FrameLayout {
         addView(label, params);
     }
 
-    public void setShape(ToolLayout.Shape shape, int topInset) {
+    /** 여백은 이 틀 안에서 카메라 구멍과 시스템 막대가 가린 폭(px). */
+    public void setShape(ToolLayout.Shape shape, int leftInset, int topInset, int rightInset) {
         boolean unfolded = shape == ToolLayout.Shape.FOLD && state.shape != ToolLayout.Shape.FOLD;
         boolean folded = shape != ToolLayout.Shape.FOLD && state.shape == ToolLayout.Shape.FOLD;
         label.setText(unfolded ? R.string.fd_st_old_unfolded : folded ? R.string.fd_st_old_folded
                 : R.string.fd_st_old_new);
         LayoutParams params = (LayoutParams) label.getLayoutParams();
-        params.topMargin = topInset + FdUi.dp(getContext(), 12);
+        int margin = FdUi.dp(getContext(), 12);
+        params.setMargins(leftInset + margin, topInset + margin, rightInset + margin, margin);
         label.setLayoutParams(params);
     }
 

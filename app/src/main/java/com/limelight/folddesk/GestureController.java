@@ -79,9 +79,9 @@ public final class GestureController {
 
     private final ViewportTransform transform;
     private final Output output;
-    private final float slop;
-    private final float doubleTapDistance;
-    private final float cursorEdge;
+    private float slop;
+    private float doubleTapDistance;
+    private float cursorEdge;
 
     private final Map<Integer, Pointer> pointers = new LinkedHashMap<>();
     private Phase phase = Phase.IDLE;
@@ -120,6 +120,11 @@ public final class GestureController {
     public GestureController(ViewportTransform transform, Output output, float density) {
         this.transform = transform;
         this.output = output;
+        setDensity(density);
+    }
+
+    /** 화면 밀도가 바뀌면 손가락 거리의 기준도 바꾼다. */
+    public void setDensity(float density) {
         slop = SLOP_DP * density;
         doubleTapDistance = DOUBLE_TAP_DISTANCE_DP * density;
         cursorEdge = CURSOR_EDGE_DP * density;
@@ -144,6 +149,11 @@ public final class GestureController {
 
     public boolean isTrackpadMode() {
         return trackpadMode;
+    }
+
+    /** 클릭하거나 커서를 옮긴 적이 있는가. */
+    public boolean hasLastContent() {
+        return hasLast;
     }
 
     /** 마지막 클릭·끌기·커서 위치. 아직 없으면 콘텐츠 가운데. 휠 위치는 포함하지 않는다. */

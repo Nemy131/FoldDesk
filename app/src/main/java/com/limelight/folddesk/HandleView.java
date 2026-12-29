@@ -145,10 +145,14 @@ final class HandleView extends View {
             }
             case MotionEvent.ACTION_POINTER_UP:
                 if (event.getPointerId(event.getActionIndex()) == activeId) {
-                    finish(false, false);
+                    finish((event.getFlags() & MotionEvent.FLAG_CANCELED) != 0, false);
                 }
                 return true;
             case MotionEvent.ACTION_UP: {
+                if ((event.getFlags() & MotionEvent.FLAG_CANCELED) != 0) {
+                    finish(true, false);
+                    return true;
+                }
                 // 옆으로 밀고 나간 것은 누름이 아니다.
                 boolean tap = Math.abs(event.getRawX() - downX) <= touchSlop * 2f;
                 finish(false, tap);
@@ -160,6 +164,11 @@ final class HandleView extends View {
             default:
                 return true;
         }
+    }
+
+    /** 끌던 것을 취소로 끝낸다. 그 손가락은 다시 누를 때까지 무시한다. */
+    void cancelTouch() {
+        finish(true, false);
     }
 
     private void finish(boolean canceled, boolean tap) {

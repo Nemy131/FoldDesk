@@ -51,4 +51,8 @@
     <string name="fd_st_old_unfolded">This is the previous screen. Getting the unfolded screen</string>
     <string name="fd_st_old_new">This is the previous screen. Getting a new one</string>
     <string name="fd_st_wait_new">Press it after the new screen arrives.</string>
+    <string name="fd_st_unsent_title">Text that was not sent</string>
+    <string name="fd_st_unsent_msg">You were away for a while, so this was not sent to the PC. Send it to where the cursor is now?</string>
+    <string name="fd_st_unsent_send">Send</string>
+    <string name="fd_st_unsent_discard">Discard</string>
 </resources>

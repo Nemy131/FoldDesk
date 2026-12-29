@@ -50,6 +50,8 @@ final class SlotView extends View {
     private Repeat repeat;
     private Hold hold;
     private boolean touching;
+    /** 이 칸을 누른 손가락. 나중에 닿은 손가락은 보지 않는다. */
+    private int activeId;
     private boolean repeating;
     private final Runnable repeater = new Runnable() {
         @Override
@@ -160,13 +162,27 @@ final class SlotView extends View {
         }
     }
 
-    @Override
-    protected void onDetachedFromWindow() {
+    /** 누르고 있던 것을 취소로 끝낸다. 그 손가락은 다시 누를 때까지 무시한다. */
+    void cancelTouch() {
+        if (!touching) {
+            return;
+        }
+        touching = false;
+        cancelLongPress();
+        setPressed(false);
         stopRepeat();
-        if (hold != null && touching) {
-            touching = false;
+        if (hold != null) {
             hold.up(true);
         }
+    }
+
+    boolean isTouched() {
+        return touching;
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        cancelTouch();
         super.onDetachedFromWindow();
     }
 
@@ -174,32 +190,54 @@ final class SlotView extends View {
     @SuppressLint("ClickableViewAccessibility")
     public boolean onTouchEvent(MotionEvent event) {
         int action = event.getActionMasked();
-        boolean end = action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL;
+        if (action == MotionEvent.ACTION_DOWN) {
+            touching = true;
+            activeId = event.getPointerId(0);
+            if (hold == null) {
+                return super.onTouchEvent(event);
+            }
+            drawableHotspotChanged(event.getX(), event.getY());
+            setPressed(true);
+            hold.down();
+            return true;
+        }
+        if (!touching) {
+            return true;
+        }
+        int index = event.findPointerIndex(activeId);
+        boolean up = action == MotionEvent.ACTION_UP
+                || (action == MotionEvent.ACTION_POINTER_UP && event.getActionIndex() == index);
+        if (action == MotionEvent.ACTION_CANCEL || index < 0
+                || (up && (event.getFlags() & MotionEvent.FLAG_CANCELED) != 0)) {
+            cancelTouch();
+            return true;
+        }
         if (hold != null) {
-            if (action == MotionEvent.ACTION_DOWN) {
-                touching = true;
-                drawableHotspotChanged(event.getX(), event.getY());
-                setPressed(true);
-                hold.down();
-            } else if (end && touching) {
+            if (up) {
                 touching = false;
                 setPressed(false);
-                hold.up(action == MotionEvent.ACTION_CANCEL);
+                hold.up(false);
             }
             return true;
         }
-        if (action == MotionEvent.ACTION_DOWN) {
-            touching = true;
+        float x = event.getX(index);
+        float y = event.getY(index);
+        if (event.getPointerCount() == 1) {
+            super.onTouchEvent(event);
+        } else {
+            MotionEvent own = MotionEvent.obtain(event.getDownTime(), event.getEventTime(),
+                    up ? MotionEvent.ACTION_UP : MotionEvent.ACTION_MOVE, x, y, event.getMetaState());
+            own.setSource(event.getSource());
+            super.onTouchEvent(own);
+            own.recycle();
         }
-        boolean handled = super.onTouchEvent(event);
-        if (end) {
+        if (up) {
             touching = false;
         }
-        if (end || event.getX() < 0 || event.getY() < 0
-                || event.getX() > getWidth() || event.getY() > getHeight()) {
+        if (up || x < 0 || y < 0 || x > getWidth() || y > getHeight()) {
             stopRepeat();
         }
-        return handled;
+        return true;
     }
 
     @Override

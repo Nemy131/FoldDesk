@@ -51,4 +51,8 @@
     <string name="fd_st_old_unfolded">이전 화면입니다. 펼친 화면을 받는 중</string>
     <string name="fd_st_old_new">이전 화면입니다. 새 화면을 받는 중</string>
     <string name="fd_st_wait_new">새 화면을 받은 뒤에 눌러 주세요.</string>
+    <string name="fd_st_unsent_title">보내지 못한 글</string>
+    <string name="fd_st_unsent_msg">자리를 오래 비워서 PC에 보내지 않았습니다. 지금 커서가 있는 곳에 보낼까요?</string>
+    <string name="fd_st_unsent_send">보내기</string>
+    <string name="fd_st_unsent_discard">버리기</string>
 </resources>
