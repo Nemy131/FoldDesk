@@ -1618,7 +1618,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         setInputGrabState(false);
         stopConnection();
-        GameFailure.terminated(this, MoonBridge.ML_ERROR_NO_VIDEO_FRAME, true, 0, MoonBridge.ML_TEST_RESULT_INCONCLUSIVE, getUnsentText());
+        GameFailure.noFirstFrame(this, getUnsentText());
     }
 
     private final HeldInput.Sink heldInputSink = new HeldInput.Sink() {
@@ -3622,7 +3622,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                         connectMessage = getResources().getString(R.string.video_decoder_init_failed);
                     }
 
-                    GameFailure.start(Game.this, stage, portFlags, errorCode, portTestResult, connectMessage, getUnsentText());
+                    GameFailure.start(Game.this, stage, portFlags, errorCode, portTestResult, connectMessage, getUnsentText(), !isFirstConnection());
                 }
             }
         });
@@ -3654,7 +3654,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                     stopConnection();
 
                     // Explain unexpected terminations. Otherwise, just finish the activity immediately.
-                    if (!GameFailure.terminated(Game.this, errorCode, wasConnected, portFlags, portTestResult, getUnsentText())) {
+                    if (!GameFailure.terminated(Game.this, errorCode, wasConnected, portFlags, portTestResult, getUnsentText(), !isFirstConnection())) {
                         finish();
                     }
                 }

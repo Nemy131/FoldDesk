@@ -10,11 +10,13 @@ import android.os.PersistableBundle;
 import android.text.TextUtils;
 import android.text.format.DateUtils;
 import android.view.View;
+import android.view.WindowManager;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.limelight.PcView;
 import com.limelight.R;
+import com.limelight.nvstream.http.NvApp;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -66,9 +68,14 @@ public final class StatusActivity extends FrontActivity {
         super.onCreate(savedInstanceState);
         unsent = handedOver != null ? handedOver : (String) getLastNonConfigurationInstance();
         handedOver = null;
-        if (!TextUtils.isEmpty(unsent) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        if (!TextUtils.isEmpty(unsent)) {
             // 최근 앱 그림은 기기에 저장된다
-            setRecentsScreenshotEnabled(false);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                setRecentsScreenshotEnabled(false);
+            } else {
+                // 최근 앱 그림만 막는 방법이 없다. 이 화면은 사용자의 화면 캡처도 막힌다.
+                getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            }
         }
         try {
             kind = Failure.Kind.valueOf(String.valueOf(getIntent().getStringExtra(EXTRA_KIND)));
@@ -102,15 +109,10 @@ public final class StatusActivity extends FrontActivity {
 
     private void connectAgain() {
         Intent from = getIntent();
-        Intent intent = new Intent(this, PcView.class)
-                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                .putExtra(PcView.EXTRA_CONNECT_UUID, uuid);
-        if (from.getIntExtra(EXTRA_APP_ID, 0) != 0) {
-            intent.putExtra(PcView.EXTRA_CONNECT_APP_ID, from.getIntExtra(EXTRA_APP_ID, 0))
-                    .putExtra(PcView.EXTRA_CONNECT_APP_NAME, from.getStringExtra(EXTRA_APP_NAME))
-                    .putExtra(PcView.EXTRA_CONNECT_APP_HDR, from.getBooleanExtra(EXTRA_APP_HDR, false));
-        }
-        startActivity(intent);
+        int app = from.getIntExtra(EXTRA_APP_ID, 0);
+        String name = from.getStringExtra(EXTRA_APP_NAME);
+        HomeActivity.connect(this, uuid, app == 0 ? null : new NvApp(name == null ? HomeRules.UNKNOWN_APP : name, app,
+                from.getBooleanExtra(EXTRA_APP_HDR, false)));
         finish();
     }
 
@@ -176,7 +178,7 @@ public final class StatusActivity extends FrontActivity {
                 known.add(network);
                 unknown = R.string.ff_offline_unknown;
                 todo = list(R.string.ff_offline_1, R.string.ff_offline_2, R.string.ff_offline_3);
-                second = button(R.drawable.fdi_bolt, R.string.ff_wake, () -> PcActions.wake(this,
+                second = button(R.drawable.fdi_bolt, R.string.ff_wake, () -> PcActions.sendWake(this,
                         link == null || link.get() == null ? null : link.get().getComputer(uuid)));
                 break;
             }
@@ -236,6 +238,15 @@ public final class StatusActivity extends FrontActivity {
                 primary = this::pairAgain;
                 primaryName = R.string.ff_pair_again;
                 icon = R.drawable.fdi_plus;
+                break;
+            case UNSURE:
+                label = R.string.ff_nostart_label;
+                title = R.string.ff_unsure_title;
+                known.add(getString(R.string.ff_unsure_known));
+                known.add(network);
+                unknown = R.string.ff_unsure_unknown;
+                todo = list(R.string.ff_dropped_1, R.string.ff_offline_2, R.string.ff_offline_3);
+                second = button(R.drawable.fdi_pulse, R.string.ff_nettest, () -> PcActions.testNetwork(this));
                 break;
             default:
                 label = R.string.ff_nostart_label;

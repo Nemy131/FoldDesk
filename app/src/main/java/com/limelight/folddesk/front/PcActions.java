@@ -20,11 +20,19 @@ import java.io.IOException;
 final class PcActions {
     private PcActions() { }
 
+    /** 지금 상태를 보여 주는 화면에서 깨운다. 응답하는 PC에는 보내지 않는다. */
     static void wake(FrontActivity activity, ComputerDetails computer) {
+        if (computer != null && computer.state == ComputerDetails.State.ONLINE) {
+            activity.say(activity.getString(R.string.ff_wake_already));
+        } else {
+            sendWake(activity, computer);
+        }
+    }
+
+    /** 상태를 보지 않고 신호를 보낸다. 연결에 실패한 뒤에는 저장된 상태가 오래된 것일 수 있다. */
+    static void sendWake(FrontActivity activity, ComputerDetails computer) {
         if (computer == null) {
             activity.say(activity.getString(R.string.error_manager_not_running));
-        } else if (computer.state == ComputerDetails.State.ONLINE) {
-            activity.say(activity.getString(R.string.ff_wake_already));
         } else if (computer.macAddress == null) {
             activity.say(activity.getString(R.string.ff_wake_no_mac));
         } else {

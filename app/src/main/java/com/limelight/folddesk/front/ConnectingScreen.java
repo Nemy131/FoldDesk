@@ -10,6 +10,7 @@ import android.graphics.Paint;
 import android.graphics.Shader;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
@@ -18,6 +19,7 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import com.limelight.Game;
 import com.limelight.R;
 import com.limelight.folddesk.ui.FdUi;
 
@@ -42,15 +44,21 @@ public final class ConnectingScreen {
     private DeviceShape builtShape;
     private boolean waiting;
     private int step;
+    /** 취소 단추를 받기 시작하는 때. 여는 단추를 두 번 누른 것이 취소가 되지 않게 화면이 나온 뒤부터 센다. */
+    private long cancelFrom = Long.MAX_VALUE;
 
     private ConnectingScreen(Activity activity, String pcName, String uuid) {
         this.activity = activity;
         this.pcName = pcName == null ? activity.getString(R.string.ff_app_name) : pcName;
         this.uuid = uuid;
         dialog = new Dialog(activity, R.style.FfConnecting);
-        dialog.setTitle(activity.getString(R.string.ff_connecting));
+        dialog.setTitle(heading());
         dialog.setCanceledOnTouchOutside(false);
-        dialog.setOnCancelListener(d -> activity.finish());
+        dialog.setOnShowListener(d -> cancelFrom = SystemClock.uptimeMillis() + FdUi.GUARD_MS);
+        dialog.setOnCancelListener(d -> {
+            handler.removeCallbacksAndMessages(null);
+            activity.finish();
+        });
         dialog.getWindow().setLayout(FrontUi.MATCH, FrontUi.MATCH);
         dialog.getWindow().setDecorFitsSystemWindows(false);
         dialog.getWindow().setNavigationBarContrastEnforced(false);
@@ -137,6 +145,17 @@ public final class ConnectingScreen {
         bar.set(PROGRESS[step]);
     }
 
+    /** 무엇을 여는 중인지. 앱 이름은 원격 화면을 연 Intent에서 읽고, 모르면 화면이라고만 한다. */
+    private String heading() {
+        String app = activity.getIntent().getStringExtra(Game.EXTRA_APP_NAME);
+        if (HomeRules.isDesktop(app)) {
+            return activity.getString(R.string.ff_connecting);
+        }
+        return app == null || app.trim().isEmpty() || app.equals(HomeRules.UNKNOWN_APP)
+                ? activity.getString(R.string.ff_connecting_screen)
+                : activity.getString(R.string.ff_connecting_app, app.trim());
+    }
+
     private void build() {
         Context c = activity;
         builtShape = DeviceShape.layout(c);
@@ -155,7 +174,7 @@ public final class ConnectingScreen {
         page.addView(top);
 
         LinearLayout card = FrontUi.card(c);
-        TextView heading = FrontUi.title(c, c.getString(R.string.ff_connecting), 20);
+        TextView heading = FrontUi.title(c, heading(), 20);
         heading.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         card.addView(heading);
         bar = new Bar(c);
@@ -186,7 +205,11 @@ public final class ConnectingScreen {
             }
         }
         View cancel = FrontUi.button(c, R.drawable.ff_btn_line, R.drawable.fdi_close,
-                c.getString(R.string.ff_cancel), v -> dialog.cancel());
+                c.getString(R.string.ff_cancel), v -> {
+                    if (SystemClock.uptimeMillis() >= cancelFrom) {
+                        dialog.cancel();
+                    }
+                });
         cancel.setId(R.id.ff_primary);
         page.addView(FrontActivity.pageScroll(c, preview, new FrontUi.Cards(c).add(card, true).add(hint, true),
                 FrontActivity.actions(c, cancel)), FrontUi.lp(FrontUi.MATCH, 0, 1));

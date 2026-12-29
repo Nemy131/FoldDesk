@@ -350,6 +350,8 @@ public class GameReconnectTest extends GameTestBase {
         Intent failure = failure();
         assertNotNull(failure);
         assertEquals(StatusActivity.class.getName(), failure.getComponent().getClassName());
+        assertEquals("DROPPED", failure.getStringExtra("Kind"));
+        assertEquals(java.util.List.of(game.getString(com.limelight.R.string.ff_known_no_first_frame)), failure.getStringArrayListExtra("Known"));
         assertEquals("못 보낸 글", handedOver());
         assertTrue(game.isFinishing());
         assertNull("한 번만 연다", failure());

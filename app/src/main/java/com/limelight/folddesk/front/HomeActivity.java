@@ -1,5 +1,6 @@
 package com.limelight.folddesk.front;
 
+import android.app.Activity;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Rect;
@@ -15,6 +16,7 @@ import android.widget.TextView;
 
 import com.limelight.AppView;
 import com.limelight.LimeLog;
+import com.limelight.PcView;
 import com.limelight.R;
 import com.limelight.binding.PlatformBinding;
 import com.limelight.binding.crypto.AndroidCryptoProvider;
@@ -50,14 +52,6 @@ import javax.microedition.khronos.opengles.GL10;
 
 /** 첫 화면: PC 한 대와 "바탕화면 열기". 나머지는 "이 PC", 도움말, 설정에 있다. */
 public class HomeActivity extends FrontActivity {
-    /** 이 PC에 바로 연결한다 (실패 안내의 "다시 시도"가 쓴다). */
-    public static final String EXTRA_CONNECT_UUID = "ConnectUUID";
-    public static final String EXTRA_CONNECT_APP_ID = "ConnectAppId";
-    public static final String EXTRA_CONNECT_APP_NAME = "ConnectAppName";
-    public static final String EXTRA_CONNECT_APP_HDR = "ConnectAppHdr";
-    /** 방금 등록한 PC의 이름 */
-    public static final String EXTRA_PAIRED = "Paired";
-
     /** 바탕화면을 눌렀는데 PC의 답을 아직 못 받았을 때 기다리는 시간 */
     private static final long ANSWER_WAIT_MS = 12_000;
 
@@ -78,12 +72,40 @@ public class HomeActivity extends FrontActivity {
         }
     }
 
+    /**
+     * 앱 안의 다른 화면이 첫 화면에 부탁하는 일. 첫 화면은 런처가 열 수 있게 밖에 열려 있어서,
+     * Intent에 적으면 다른 앱도 같은 부탁을 만들 수 있다. 그래서 앱 안에서만 닿는 곳으로 넘긴다.
+     */
+    private static Pending askedConnection;
+    private static String askedPairedName;
+
+    /** 첫 화면으로 가서 이 PC에 바로 연결한다 (실패 안내의 "다시 시도"). app이 null이면 바탕화면. */
+    static void connect(Activity from, String uuid, NvApp app) {
+        askedConnection = uuid == null ? null : new Pending(uuid, app, false, true);
+        askedPairedName = null;
+        show(from);
+    }
+
+    /** 첫 화면으로 가서 방금 등록한 PC를 알린다. */
+    static void showPaired(Activity from, String name) {
+        askedConnection = null;
+        askedPairedName = name;
+        show(from);
+    }
+
+    private static void show(Activity from) {
+        from.startActivity(new Intent(from, PcView.class)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP));
+    }
+
     private final Map<String, ComputerDetails> computers = new LinkedHashMap<>();
     private ManagerLink link;
     private ShortcutHelper shortcutHelper;
-    private boolean ready, polling, foreground, listLoaded, firstRunShown, autoConnect, finding;
+    private boolean ready, polling, foreground, listLoaded, firstRunShown, autoConnect;
     private volatile boolean freezeUpdates;
     private Pending pending;
+    /** PC에 앱 목록을 물어보는 중인 연결. 그만두거나 PC를 바꾸면 null이 되고, 늦게 온 답은 버린다. */
+    private Pending finding;
     private String shownUuid, shownName;
     private long shownPicture;
     private TextView status, network, size;
@@ -110,7 +132,7 @@ public class HomeActivity extends FrontActivity {
                 launcher, savedInstanceState != null,
                 crashes.getInt("CrashCount", 0) != crashes.getInt("LastNotifiedCrashCount", 0));
         if (savedInstanceState == null) {
-            readRequest(intent);
+            readRequest();
         }
 
         GlPreferences gl = GlPreferences.readPreferences(this);
@@ -160,25 +182,21 @@ public class HomeActivity extends FrontActivity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        readRequest(intent);
+        readRequest();
         startPolling();
         openPending();
     }
 
-    private void readRequest(Intent intent) {
-        String paired = intent.getStringExtra(EXTRA_PAIRED);
-        if (paired != null) {
-            say(getString(R.string.ff_paired, paired));
+    private void readRequest() {
+        if (askedPairedName != null) {
+            say(getString(R.string.ff_paired, askedPairedName));
         }
-        String uuid = intent.getStringExtra(EXTRA_CONNECT_UUID);
-        if (uuid == null) {
-            return;
+        if (askedConnection != null) {
+            finding = null;
+            setPending(askedConnection);
         }
-        int app = intent.getIntExtra(EXTRA_CONNECT_APP_ID, 0);
-        String name = intent.getStringExtra(EXTRA_CONNECT_APP_NAME);
-        FrontPrefs.setLastPc(this, uuid);
-        setPending(new Pending(uuid, app == 0 ? null : new NvApp(name == null ? "app" : name, app,
-                intent.getBooleanExtra(EXTRA_CONNECT_APP_HDR, false)), false, true));
+        askedPairedName = null;
+        askedConnection = null;
     }
 
     @Override
@@ -200,6 +218,7 @@ public class HomeActivity extends FrontActivity {
         firstRunShown = false;
         // 다른 화면으로 간 뒤에 갑자기 연결되지 않게 한다
         setPending(null);
+        finding = null;
         autoConnect = false;
         stopPolling();
     }
@@ -338,9 +357,14 @@ public class HomeActivity extends FrontActivity {
 
     void openDesktop() {
         ComputerDetails current = current();
-        if (current == null || finding) {
+        if (current == null) {
             return;
         }
+        if (finding != null && finding.uuid.equals(current.uuid)) {
+            say(getString(R.string.ff_asking_apps));
+            return;
+        }
+        finding = null;
         setPending(new Pending(current.uuid, null, false, false));
         if (current.state == ComputerDetails.State.UNKNOWN) {
             say(getString(R.string.ff_waiting_pc));
@@ -353,6 +377,13 @@ public class HomeActivity extends FrontActivity {
         Pending now = pending;
         ComputerManagerBinder binder = link.get();
         ComputerDetails details = now == null ? null : computers.get(now.uuid);
+        if (details != null && isRegistered(details) && !now.uuid.equals(FrontPrefs.lastPc(this))) {
+            // 연결하려는 PC를 첫 화면에도 보인다
+            FrontPrefs.setLastPc(this, now.uuid);
+            if (ready) {
+                refresh();
+            }
+        }
         if (details == null || binder == null || !foreground || details.state == ComputerDetails.State.UNKNOWN) {
             return;
         }
@@ -372,7 +403,7 @@ public class HomeActivity extends FrontActivity {
             if (desktop != null) {
                 open(details, desktop, now.automatic);
             } else {
-                askForDesktop(binder, details, now.automatic);
+                askForDesktop(binder, details, now);
             }
         }
     }
@@ -388,8 +419,10 @@ public class HomeActivity extends FrontActivity {
     }
 
     /** 앱 목록을 아직 받은 적이 없으면 PC에 물어본다. */
-    private void askForDesktop(ComputerManagerBinder binder, ComputerDetails details, boolean automatic) {
-        finding = true;
+    private void askForDesktop(ComputerManagerBinder binder, ComputerDetails details, Pending asked) {
+        finding = asked;
+        say(getString(R.string.ff_asking_apps));
+        refresh();
         new Thread(() -> {
             NvApp found = null;
             try {
@@ -408,9 +441,10 @@ public class HomeActivity extends FrontActivity {
             }
             NvApp desktop = found;
             runOnUiThread(() -> {
-                finding = false;
-                if (foreground && !isDestroyed()) {
-                    open(details, desktop, automatic);
+                if (finding == asked && !isDestroyed()) {
+                    finding = null;
+                    refresh();
+                    open(details, desktop, asked.automatic);
                 }
             });
         }, "Find desktop").start();
@@ -471,7 +505,10 @@ public class HomeActivity extends FrontActivity {
         if (pc == null) {
             return;
         }
+        // 판을 연 뒤에 갑자기 연결되지 않게 한다
         setPending(null);
+        finding = null;
+        refresh();
         FdSheet sheet = new FdSheet(this, pc.name);
         List<ComputerDetails> all = registered();
         if (all.size() > 1) {
@@ -487,7 +524,7 @@ public class HomeActivity extends FrontActivity {
                 && pc.runningGameId != 0;
         if (running) {
             sheet.row(R.drawable.fdi_open, getString(R.string.ff_resume), getString(R.string.ff_resume_detail),
-                    () -> startStream(pc, new NvApp("app", pc.runningGameId, false)));
+                    () -> startStream(pc, new NvApp(HomeRules.UNKNOWN_APP, pc.runningGameId, false)));
         }
         sheet.row(R.drawable.fdi_apps, getString(R.string.ff_apps), null, () -> openApps(pc, false));
         if (!getSharedPreferences(AppView.HIDDEN_APPS_PREF_FILENAME, MODE_PRIVATE)
@@ -549,7 +586,9 @@ public class HomeActivity extends FrontActivity {
         if (status == null) {
             return;
         }
-        if (pc.state == ComputerDetails.State.ONLINE) {
+        if (finding != null && finding.uuid.equals(pc.uuid)) {
+            FrontUi.setPill(status, FrontUi.Tone.BUSY, getString(R.string.ff_state_asking));
+        } else if (pc.state == ComputerDetails.State.ONLINE) {
             boolean paired = pc.pairState == PairState.PAIRED;
             FrontUi.setPill(status, paired ? FrontUi.Tone.OK : FrontUi.Tone.WARN,
                     getString(paired ? R.string.ff_state_online : R.string.ff_state_unpaired));

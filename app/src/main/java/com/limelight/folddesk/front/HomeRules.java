@@ -8,6 +8,8 @@ import java.util.List;
 public final class HomeRules {
     /** Sunshine이 바탕화면에 붙이는 이름 (NvConnection의 DESKTOP_APP_NAME과 같음) */
     static final String DESKTOP = "Desktop";
+    /** 번호만 알고 이름을 모르는 앱 */
+    static final String UNKNOWN_APP = "app";
 
     private HomeRules() { }
 
@@ -23,12 +25,16 @@ public final class HomeRules {
     public static NvApp findDesktop(List<NvApp> apps) {
         if (apps != null) {
             for (NvApp app : apps) {
-                if (app.getAppName() != null && DESKTOP.equalsIgnoreCase(app.getAppName().trim())) {
+                if (isDesktop(app.getAppName())) {
                     return app;
                 }
             }
         }
         return null;
+    }
+
+    static boolean isDesktop(String name) {
+        return name != null && DESKTOP.equalsIgnoreCase(name.trim());
     }
 
     public static Open decide(NvApp desktop, int runningGameId) {
