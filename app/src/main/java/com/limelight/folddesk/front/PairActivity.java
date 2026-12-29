@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextUtils;
@@ -20,7 +21,6 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.limelight.LimeLog;
-import com.limelight.PcView;
 import com.limelight.R;
 import com.limelight.binding.PlatformBinding;
 import com.limelight.computers.ComputerManagerService.ComputerManagerBinder;
@@ -63,6 +63,10 @@ public final class PairActivity extends FrontActivity {
     private boolean fresh, foreground, polling, adding, pairing;
     private volatile boolean freezeUpdates;
     private String wanted, pin;
+    /** 고른 PC의 답을 기다릴 시간 가운데 남은 것. 화면이 꺼져 있거나 다른 앱에 가 있는 동안은 세지 않는다. */
+    private long waitLeft = ANSWER_WAIT_MS, waitFrom;
+    /** 이 화면이 앞에 없을 때 나온 결과. 돌아오면 보여 준다. */
+    private Runnable held;
     private String address = "", addressError;
     private LinearLayout foundList;
     private EditText field;
@@ -92,9 +96,6 @@ public final class PairActivity extends FrontActivity {
         rebuild();
         link = new ManagerLink(this, this::startPolling);
         link.bind();
-        if (wanted != null) {
-            handler.postDelayed(giveUp, ANSWER_WAIT_MS);
-        }
     }
 
     @Override
@@ -107,6 +108,16 @@ public final class PairActivity extends FrontActivity {
     protected void onResume() {
         super.onResume();
         foreground = true;
+        if (held != null) {
+            Runnable result = held;
+            held = null;
+            result.run();
+            return;
+        }
+        if (wanted != null) {
+            waitFrom = SystemClock.uptimeMillis();
+            handler.postDelayed(giveUp, waitLeft);
+        }
         startPolling();
     }
 
@@ -114,6 +125,10 @@ public final class PairActivity extends FrontActivity {
     protected void onPause() {
         super.onPause();
         foreground = false;
+        if (wanted != null) {
+            handler.removeCallbacks(giveUp);
+            waitLeft = Math.max(0, waitLeft - (SystemClock.uptimeMillis() - waitFrom));
+        }
         stopPolling();
     }
 
@@ -368,11 +383,12 @@ public final class PairActivity extends FrontActivity {
     // ---- 등록 ----
 
     private void choose(ComputerDetails computer) {
-        handler.removeCallbacks(giveUp);
         ComputerManagerBinder binder = link.get();
         if (pairing || binder == null) {
             return;
         }
+        wanted = null;
+        handler.removeCallbacks(giveUp);
         if (computer.activeAddress == null) {
             fail(Failure.Kind.OFFLINE, computer, null);
             return;
@@ -428,7 +444,9 @@ public final class PairActivity extends FrontActivity {
         } catch (XmlPullParserException | IOException e) {
             LimeLog.warning("Pairing failed: " + e);
             failure = Failure.Kind.PAIR_FAILED;
-            known.add(getString(R.string.ff_known_message, String.valueOf(e.getMessage())));
+            if (e.getMessage() != null) {
+                known.add(getString(R.string.ff_known_message, e.getMessage()));
+            }
         }
         Failure.Kind result = failure;
         runOnUiThread(() -> {
@@ -448,15 +466,22 @@ public final class PairActivity extends FrontActivity {
     private void paired(ComputerDetails computer) {
         FrontPrefs.setLastPc(this, computer.uuid);
         new ShortcutHelper(this).createAppViewShortcut(computer, true, true);
-        startActivity(new Intent(this, PcView.class)
-                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                .putExtra(PcView.EXTRA_PAIRED, computer.name));
-        finish();
+        leaveFor(() -> HomeActivity.showPaired(this, computer.name));
     }
 
     private void fail(Failure.Kind kind, ComputerDetails computer, ArrayList<String> known) {
-        startActivity(StatusActivity.intent(this, kind, computer.name, computer.uuid, known));
-        finish();
+        Intent guide = StatusActivity.intent(this, kind, computer.name, computer.uuid, known);
+        leaveFor(() -> startActivity(guide));
+    }
+
+    /** 결과 화면으로 넘어간다. 앞에 없을 때 열면 시스템이 막거나 사용자가 보지 못하므로 돌아올 때까지 둔다. */
+    private void leaveFor(Runnable open) {
+        if (foreground) {
+            open.run();
+            finish();
+        } else {
+            held = () -> leaveFor(open);
+        }
     }
 
     void showPin(String digits) {

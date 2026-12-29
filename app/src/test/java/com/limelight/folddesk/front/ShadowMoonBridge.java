@@ -17,4 +17,9 @@ public class ShadowMoonBridge {
             // 상수는 라이브러리를 부르기 전에 이미 채워졌다
         }
     }
+
+    @Implementation
+    protected static String stringifyPortFlags(int portFlags, String separator) {
+        return "0x" + Integer.toHexString(portFlags);
+    }
 }

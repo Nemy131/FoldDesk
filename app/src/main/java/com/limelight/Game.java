@@ -3352,7 +3352,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                         connectMessage = getResources().getString(R.string.video_decoder_init_failed);
                     }
 
-                    GameFailure.start(Game.this, stage, portFlags, errorCode, portTestResult, connectMessage, getUnsentText());
+                    GameFailure.start(Game.this, stage, portFlags, errorCode, portTestResult, connectMessage, getUnsentText(), !isFirstConnection());
                 }
             }
         });
@@ -3384,7 +3384,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                     stopConnection();
 
                     // Explain unexpected terminations. Otherwise, just finish the activity immediately.
-                    if (!GameFailure.terminated(Game.this, errorCode, wasConnected, portFlags, portTestResult, getUnsentText())) {
+                    if (!GameFailure.terminated(Game.this, errorCode, wasConnected, portFlags, portTestResult, getUnsentText(), !isFirstConnection())) {
                         finish();
                     }
                 }

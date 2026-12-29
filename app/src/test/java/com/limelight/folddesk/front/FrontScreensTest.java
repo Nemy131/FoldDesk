@@ -22,6 +22,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import com.limelight.AppView;
+import com.limelight.Game;
 import com.limelight.PcView;
 import com.limelight.R;
 import com.limelight.grid.AppGridAdapter;
@@ -105,7 +106,12 @@ public class FrontScreensTest {
         pair();
         failures();
         unsent();
-        ConnectingScreen connecting = ConnectingScreen.show(activity(), "DESKTOP-7K2M", "pc-1");
+        Activity app = Robolectric.buildActivity(HelpIconsActivity.class,
+                new Intent().putExtra(Game.EXTRA_APP_NAME, "이름이 아주 길어서 한 줄에 들어가지 않는 프로그램")).setup().get();
+        ConnectingScreen connecting = ConnectingScreen.show(app, "DESKTOP-7K2M", "pc-1");
+        shoot("connecting-app", connecting.root());
+        connecting.dismiss();
+        connecting = ConnectingScreen.show(activity(), "DESKTOP-7K2M", "pc-1");
         shoot("connecting-0", connecting.root());
         connecting.stage("RTSP handshake");
         shoot("connecting-2", connecting.root());
@@ -120,7 +126,8 @@ public class FrontScreensTest {
     }
 
     private Activity activity() {
-        return Robolectric.buildActivity(HelpIconsActivity.class).setup().get();
+        return Robolectric.buildActivity(HelpIconsActivity.class,
+                new Intent().putExtra(Game.EXTRA_APP_NAME, "Desktop")).setup().get();
     }
 
     private void home(Context context) throws Exception {
@@ -316,6 +323,12 @@ public class FrontScreensTest {
             if (view.getLeft() < -slack || view.getRight() > parent.getWidth() + slack
                     || view.getTop() < -slack || view.getBottom() > parent.getHeight() + slack) {
                 problems.add(name + ": 부모 밖 " + label(view) + " " + view);
+            }
+            // 여백으로 나간 만큼은 그려지지 않는다
+            if (view.getBackground() != null && parent.getClipToPadding() && parent.getPaddingLeft() > 0
+                    && (view.getLeft() < parent.getPaddingLeft()
+                    || view.getRight() > parent.getWidth() - parent.getPaddingRight())) {
+                problems.add(name + ": 옆이 잘림 " + label(view));
             }
         }
         if (view instanceof ViewGroup) {

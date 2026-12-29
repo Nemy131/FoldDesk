@@ -235,6 +235,8 @@ public abstract class FrontActivity extends Activity {
         bar.setMinimumHeight(FdUi.dp(this, 56));
         bar.setPadding(FdUi.dp(this, wide ? 28 : 20), FdUi.dp(this, wide ? 8 : 2),
                 FdUi.dp(this, wide ? 28 : 20), FdUi.dp(this, 8));
+        // 뒤로 단추의 누르는 칸은 여백으로 조금 나간다
+        bar.setClipToPadding(false);
         LinearLayout.LayoutParams params;
         if (back) {
             View button = FrontUi.iconButton(this, R.drawable.fdi_left, getString(R.string.ff_back),

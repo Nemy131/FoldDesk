@@ -67,23 +67,43 @@ public class FrontRulesTest {
 
     @Test
     public void startFailuresAreToldApart() {
-        assertEquals(Failure.Kind.UNPAIRED, Failure.ofStage(0, 0, "Device not paired with computer"));
-        assertEquals(Failure.Kind.OFFLINE, Failure.ofStage(REQUEST, 0, "Failed to connect to /192.168.0.24:47989"));
-        assertEquals(Failure.Kind.OFFLINE, Failure.ofStage(REQUEST, 0, "timeout"));
-        // PC가 답은 했거나, 답했는지 알 수 없는 것을 응답 없음이라고 하지 않는다
-        assertEquals(Failure.Kind.NO_START, Failure.ofStage(REQUEST, 0, "Certificate mismatch"));
-        assertEquals(Failure.Kind.NO_START, Failure.ofStage(REQUEST, 0, null));
-        assertEquals(Failure.Kind.NO_START, Failure.ofStage(0, 503, "timeout"));
-        assertEquals(Failure.Kind.NO_START, Failure.ofStage(MoonBridge.ML_PORT_FLAG_TCP_48010, 110, null));
+        assertEquals(Failure.Kind.UNPAIRED, Failure.ofStage(0, 0, "Device not paired with computer", false));
+        assertEquals(Failure.Kind.OFFLINE,
+                Failure.ofStage(REQUEST, 0, "Failed to connect to /192.168.0.24:47989", false));
+        assertEquals(Failure.Kind.OFFLINE, Failure.ofStage(REQUEST, 0, "timeout", false));
+        // PC가 답한 것, 답했는지 모르는 것을 나눈다
+        assertEquals(Failure.Kind.NO_START, Failure.ofStage(REQUEST, 0, "Certificate mismatch", false));
+        assertEquals(Failure.Kind.UNSURE, Failure.ofStage(REQUEST, 0, "Connection reset", false));
+        assertEquals(Failure.Kind.UNSURE, Failure.ofStage(REQUEST, 0, null, false));
+        assertEquals(Failure.Kind.NO_START, Failure.ofStage(0, 503, "timeout", false));
+        assertEquals(Failure.Kind.NO_START, Failure.ofStage(MoonBridge.ML_PORT_FLAG_TCP_48010, 110, null, false));
+    }
+
+    @Test
+    public void failedReconnectIsADrop() {
+        assertEquals(Failure.Kind.DROPPED, Failure.ofStage(REQUEST, 0, "timeout", true));
+        assertEquals(Failure.Kind.DROPPED, Failure.ofStage(REQUEST, 0, null, true));
+        assertEquals(Failure.Kind.DROPPED, Failure.ofStage(MoonBridge.ML_PORT_FLAG_TCP_48010, 110, null, true));
+        // 다시 연결해도 풀리지 않으므로 등록부터 하게 한다
+        assertEquals(Failure.Kind.UNPAIRED, Failure.ofStage(0, 0, "Device not paired with computer", true));
+        assertEquals(Failure.Kind.DROPPED, Failure.ofTermination(MoonBridge.ML_ERROR_NO_VIDEO_TRAFFIC, true, true));
+        assertEquals(Failure.Kind.DROPPED, Failure.ofTermination(-1, false, true));
+        assertNull(Failure.ofTermination(MoonBridge.ML_ERROR_GRACEFUL_TERMINATION, true, true));
     }
 
     @Test
     public void terminationsAreToldApart() {
-        assertNull(Failure.ofTermination(MoonBridge.ML_ERROR_GRACEFUL_TERMINATION, true));
-        assertEquals(Failure.Kind.DROPPED, Failure.ofTermination(-1, true));
-        assertEquals(Failure.Kind.NO_START, Failure.ofTermination(-1, false));
-        assertEquals(Failure.Kind.NO_START, Failure.ofTermination(MoonBridge.ML_ERROR_NO_VIDEO_TRAFFIC, true));
-        assertEquals(Failure.Kind.NO_START, Failure.ofTermination(MoonBridge.ML_ERROR_PROTECTED_CONTENT, true));
+        assertNull(Failure.ofTermination(MoonBridge.ML_ERROR_GRACEFUL_TERMINATION, true, false));
+        assertEquals(Failure.Kind.DROPPED, Failure.ofTermination(-1, true, false));
+        assertEquals(Failure.Kind.NO_START, Failure.ofTermination(-1, false, false));
+        assertEquals(Failure.Kind.DROPPED, Failure.ofTermination(MoonBridge.ML_ERROR_PROTECTED_CONTENT, true, false));
+        assertEquals(Failure.Kind.DROPPED, Failure.ofTermination(MoonBridge.ML_ERROR_FRAME_CONVERSION, true, false));
+        assertEquals(Failure.Kind.NO_START, Failure.ofTermination(MoonBridge.ML_ERROR_FRAME_CONVERSION, false, false));
+        // 연결은 됐지만 화면이 한 장도 나오지 않은 것은 쓰던 중이 아니다
+        assertEquals(Failure.Kind.NO_START, Failure.ofTermination(MoonBridge.ML_ERROR_NO_VIDEO_TRAFFIC, true, false));
+        assertEquals(Failure.Kind.NO_START, Failure.ofTermination(MoonBridge.ML_ERROR_NO_VIDEO_FRAME, true, false));
+        assertEquals(Failure.Kind.NO_START,
+                Failure.ofTermination(MoonBridge.ML_ERROR_UNEXPECTED_EARLY_TERMINATION, true, false));
         assertEquals("503", Failure.codeText(503));
         assertEquals("80030023", Failure.codeText(0x80030023));
     }
