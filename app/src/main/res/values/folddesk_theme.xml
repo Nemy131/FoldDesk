@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- FoldDesk 화면의 색과 모양. 값은 ui-proposal/SPEC.md 2절에서 왔다. 어두운 모습 한 가지만 있다. -->
+<resources>
+    <color name="fd_bg">#0E1016</color>
+    <color name="fd_card_top">#1B1F2A</color>
+    <color name="fd_card_bottom">#161922</color>
+    <color name="fd_key">#222633</color>
+    <color name="fd_slot_top">#282D3C</color>
+    <color name="fd_slot_bottom">#212532</color>
+    <color name="fd_well">#12151D</color>
+    <color name="fd_text">#EEF1F8</color>
+    <color name="fd_text_muted">#A4ACBF</color>
+    <color name="fd_accent">#8EA6FF</color>
+    <color name="fd_disabled">#8A93A8</color>
+    <color name="fd_slot_disabled">#9AA3B8</color>
+    <color name="fd_primary_start">#4A67EA</color>
+    <color name="fd_primary_end">#7A58EE</color>
+    <color name="fd_ok">#6EE7A0</color>
+    <color name="fd_ok_bg">#2422C55E</color>
+    <color name="fd_warn">#FCD978</color>
+    <color name="fd_warn_bg">#26FBBF24</color>
+    <color name="fd_bad">#FDA4A4</color>
+    <color name="fd_bad_bg">#26EF4444</color>
+    <color name="fd_busy">#A9BBFF</color>
+    <color name="fd_busy_bg">#2E5B7CFA</color>
+    <color name="fd_rim">#12FFFFFF</color>
+    <color name="fd_rim_strong">#24FFFFFF</color>
+    <color name="fd_edge">#6F7996</color>
+    <color name="fd_scrim">#B307080C</color>
+    <color name="fd_ripple">#33FFFFFF</color>
+
+    <dimen name="fd_touch">48dp</dimen>
+    <dimen name="fd_radius_card">18dp</dimen>
+    <dimen name="fd_radius_button">14dp</dimen>
+    <dimen name="fd_radius_slot">11dp</dimen>
+    <dimen name="fd_radius_sheet">20dp</dimen>
+</resources>

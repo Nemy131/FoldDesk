@@ -1,0 +1,8 @@
+<ripple xmlns:android="http://schemas.android.com/apk/res/android" android:color="@color/fd_ripple">
+    <item>
+        <shape>
+            <corners android:radius="@dimen/fd_radius_button" />
+            <gradient android:angle="315" android:startColor="@color/fd_primary_start" android:endColor="@color/fd_primary_end" />
+        </shape>
+    </item>
+</ripple>

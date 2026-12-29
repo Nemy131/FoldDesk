@@ -1,0 +1,10 @@
+<ripple xmlns:android="http://schemas.android.com/apk/res/android" android:color="@color/fd_ripple">
+    <item>
+        <inset android:insetLeft="2dp" android:insetRight="2dp" android:insetTop="3dp" android:insetBottom="3dp">
+            <shape>
+                <corners android:radius="@dimen/fd_radius_slot" />
+                <gradient android:angle="315" android:startColor="@color/fd_primary_start" android:endColor="@color/fd_primary_end" />
+            </shape>
+        </inset>
+    </item>
+</ripple>
