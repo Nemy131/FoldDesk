@@ -40,6 +40,8 @@ public final class GestureController {
     private static final float SLOP_DP = 8f;
     private static final float DOUBLE_TAP_DISTANCE_DP = 40f;
     private static final float CURSOR_EDGE_DP = 24f;
+    /** 영상 밖의 검은 자리라도 이만큼 가까우면 영상 가장자리를 누른 것으로 본다. */
+    public static final float OUTSIDE_DP = 24f;
     private static final float TRACKPAD_SPEED = 1.2f;
     private static final long LONG_PRESS_MS = 500;
     private static final long DRAG_MIN_MS = 80;
@@ -82,6 +84,7 @@ public final class GestureController {
     private float slop;
     private float doubleTapDistance;
     private float cursorEdge;
+    private float outsideMargin;
 
     private final Map<Integer, Pointer> pointers = new LinkedHashMap<>();
     private Phase phase = Phase.IDLE;
@@ -104,6 +107,8 @@ public final class GestureController {
     private float downContentX, downContentY;
     private boolean slopExceeded;
     private boolean followsTap;
+    /** 직접 터치가 영상 밖의 검은 자리에서 시작했다. 누르지 않고, 두 손가락 확대·이동만 받는다. */
+    private boolean outside;
     private float anchorX, anchorY; // 트랙패드 이동량의 기준점(화면)
 
     // 직전 탭. 연속 탭은 첫 탭의 위치를 유지한다.
@@ -128,6 +133,7 @@ public final class GestureController {
         slop = SLOP_DP * density;
         doubleTapDistance = DOUBLE_TAP_DISTANCE_DP * density;
         cursorEdge = CURSOR_EDGE_DP * density;
+        outsideMargin = OUTSIDE_DP * density;
     }
 
     public void setTrackpadMode(boolean enabled) {
@@ -305,6 +311,10 @@ public final class GestureController {
                 && timeMs - tapUpTime <= DOUBLE_TAP_GAP_MS
                 && distance(x, y, tapScreenX, tapScreenY) <= doubleTapDistance;
         hasTap = hasTap && followsTap;
+        outside = !followsTap && isOutside(x, y);
+        if (outside) {
+            return;
+        }
 
         pendingLongPress = new Runnable() {
             @Override
@@ -329,6 +339,9 @@ public final class GestureController {
             cancelLongPress();
             anchorX = p.downX + (p.x - p.downX) * slop / moved;
             anchorY = p.downY + (p.y - p.downY) * slop / moved;
+        }
+        if (outside) {
+            return;
         }
         if (trackpadMode && !followsTap) {
             phase = Phase.CURSOR; // 버튼을 누르지 않으므로 바로 시작한다.
@@ -371,7 +384,14 @@ public final class GestureController {
         }
     }
 
+    private boolean isOutside(float x, float y) {
+        return !trackpadMode && transform.isOutside(x, y, outsideMargin);
+    }
+
     private void finishOne(long timeMs) {
+        if (outside) {
+            return;
+        }
         // 트랙패드에서는 300ms를 넘게 누르면 탭이 아니다. 직접 터치는 길게 누르기 전까지 클릭이다.
         if (slopExceeded || (trackpadMode && timeMs - downTime > TAP_MAX_MS)) {
             hasTap = false;
@@ -466,10 +486,11 @@ public final class GestureController {
 
     /**
      * 직접 터치에서는 손가락 아래의 창이 스크롤되도록 커서를 옮긴다. 키보드가 화면을 올리는
-     * 기준인 마지막 클릭·끌기 위치는 바꾸지 않는다.
+     * 기준인 마지막 클릭·끌기 위치는 바꾸지 않는다. 영상 밖에서 시작했으면 휠도 보내지 않는다.
      */
     private void pointWheel() {
-        if (!trackpadMode) {
+        outside = isOutside(startCenterX, startCenterY);
+        if (!trackpadMode && !outside) {
             flushPendingLeftUp();
             output.moveMouse(transform.toContentX(startCenterX),
                     transform.toContentY(startCenterY));
@@ -509,7 +530,7 @@ public final class GestureController {
         if (phase == Phase.PAN) {
             transform.panBy(dx, dy);
             output.transformChanged();
-        } else {
+        } else if (!outside) {
             flushPendingLeftUp();
             output.scroll(dy, dx);
         }
@@ -521,7 +542,7 @@ public final class GestureController {
         }
         if (tapFingers == 3) {
             output.toggleKeyboard();
-        } else {
+        } else if (!isOutside(startCenterX, startCenterY)) {
             rightClick(transform.toContentX(startCenterX), transform.toContentY(startCenterY));
         }
     }

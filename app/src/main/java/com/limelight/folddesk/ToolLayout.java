@@ -211,6 +211,37 @@ public final class ToolLayout {
         return false;
     }
 
+    /**
+     * 확대하지 않은 영상(폭 w, 높이 h)의 윗변을 영상 틀에서 잰 자리. 틀의 가운데에 두되, 남는 자리가 있으면
+     * 카메라 구멍, 키보드, 닫힌 띠를 피해 가장 적게 옮긴다. 피할 수 없으면 덜 가리는 쪽이다.
+     */
+    public float videoTop(float w, float h) {
+        float center = Math.max(0f, (view.h - h) / 2f);
+        float min = Math.max(0f, safeTop - view.y);
+        float max = Math.min(view.h - bottomInset, height - safeBottom - view.y) - h;
+        if (max < min) {
+            return center;
+        }
+        float best = clamp(center, min, max);
+        float x = view.x + (view.w - w) / 2f;
+        if (strip == null || strip.x >= x + w || strip.right() <= x) {
+            return best;
+        }
+        float[] others = {clamp(strip.y - view.y - h, min, max), clamp(strip.bottom() - view.y, min, max)};
+        for (float top : others) {
+            float less = hidden(best, h) - hidden(top, h);
+            if (less > 0.5f || less > -0.5f && Math.abs(top - center) < Math.abs(best - center)) {
+                best = top;
+            }
+        }
+        return best;
+    }
+
+    /** 영상에서 띠와 나란한 높이. */
+    private float hidden(float top, float h) {
+        return Math.max(0f, Math.min(top + h, strip.bottom() - view.y) - Math.max(top, strip.y - view.y));
+    }
+
     // ---- 크기 ----
 
     private float stripWidth() {
@@ -334,6 +365,12 @@ public final class ToolLayout {
         stripBottom = clamp(stripBase + in.offset, stripMin, stripMax);
     }
 
+    /** 도구가 쓰고 남은 자리 전체를 쓰는 영상 틀. 카메라 구멍 쪽 여백은 뺀다. */
+    private void restView(float w, float h) {
+        view = new Box(mirror(far, w - far), 0f, w - far, h);
+        opaque = true;
+    }
+
     /** 배율 s로 줄여 도구 반대쪽 위에 붙인 영상 틀. */
     private void shrunkView(float s) {
         view = new Box(mirror(0f, width * s), 0f, width * s, height * s);
@@ -402,7 +439,7 @@ public final class ToolLayout {
             }
             status(far, top, edge - 288f - far, 96f, false);
         }
-        shrunkView(Math.min(x / width, top / height));
+        restView(x, top);
         return true;
     }
 
@@ -490,7 +527,7 @@ public final class ToolLayout {
             stripMin = stripMax = stripBottom;
             column(main, x, stripBottom - mh, slotHeight());
             grid(ALL, x - gw, safeTop, gw, room, columns, cw);
-            shrunkView((x - gw) / width);
+            restView(x - gw, height);
         } else {
             main = mainKeysWithin(Math.max(handleHeight(), (limit - safeTop) * 0.5f));
             mh = mainHeight(main, slotHeight());
@@ -498,7 +535,7 @@ public final class ToolLayout {
             stripBase = stripBottom = stripMin = stripMax = limit;
             column(main, x, y, slotHeight());
             grid(ALL, far, y, x - far, mh, Math.max(1, (int) ((x - far - 8f) / cw)), big ? 64f : 54f);
-            shrunkView(y / height);
+            restView(width - near, y);
         }
     }
 

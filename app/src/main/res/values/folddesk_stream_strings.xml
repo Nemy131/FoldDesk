@@ -19,7 +19,7 @@
     <string name="fd_st_zoom_none">Reset zoom, not zoomed now</string>
     <string name="fd_st_zoom_now">Reset zoom, now %1$.1f times</string>
     <string name="fd_st_zoomed">Zoom %1$.1fx</string>
-    <string name="fd_st_refit">Refit screen</string>
+    <string name="fd_st_refit">Reconnect</string>
     <string name="fd_st_place">Tool position</string>
     <string name="fd_st_connected">Connected</string>
     <string name="fd_st_weak">Weak connection</string>
@@ -44,11 +44,9 @@
     <string name="fd_st_not_selected">Not selected</string>
     <string name="fd_st_done">Done</string>
     <string name="fd_st_off_title">Disconnect?</string>
-    <string name="fd_st_off_msg">Only this screen closes. Your programs stay open on the PC.</string>
+    <string name="fd_st_off_msg">Only this device disconnects. Your programs stay open on the PC.</string>
     <string name="fd_st_off_stay">Keep using</string>
     <string name="fd_st_hint">Press and hold a button to see its name.</string>
-    <string name="fd_st_old_folded">This is the previous screen. Getting the folded screen</string>
-    <string name="fd_st_old_unfolded">This is the previous screen. Getting the unfolded screen</string>
     <string name="fd_st_old_new">This is the previous screen. Getting a new one</string>
     <string name="fd_st_wait_new">Press it after the new screen arrives.</string>
     <string name="fd_st_unsent_title">Text that was not sent</string>

@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="resolution_auto">화면에 맞춤 (권장)</string>
-    <string name="fd_restart_reconnecting">화면에 맞추는 중…</string>
+    <string name="resolution_auto">PC 모니터 그대로 (권장)</string>
     <string name="fd_quality_auto">자동</string>
     <string name="fd_quality_high">고화질</string>
     <string name="fd_quality_saver">데이터 절약</string>

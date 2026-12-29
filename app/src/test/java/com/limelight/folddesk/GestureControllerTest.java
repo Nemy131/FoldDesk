@@ -1063,9 +1063,92 @@ public class GestureControllerTest {
     public void rememberedPositionFollowsTheResizedVideo() {
         tap(400, 1000);
         advance(1000);
-        t.setLayout(500, 1000, 0, 0, 500, 1000);
+        t.setLayout(500, 1000, 0, 0, 500, 1000, 0, 0);
         g.contentResized(0.5f, 0.5f);
         assertEquals(200, g.getLastContentX(), EPS);
         assertEquals(500, g.getLastContentY(), EPS);
+    }
+
+    // ---- 영상 밖의 검은 자리 ----
+
+    @Test
+    public void blackAreaNeitherClicksNorDrags() {
+        t.setContent(0, 700, 1000, 560);
+        tap(500, 300);
+        advance(1000);
+        down(1, 500, 300);
+        advance(1000);
+        up(1);
+        down(1, 500, 300);
+        advance(100);
+        move(500, 900);
+        advance(100);
+        up(1);
+        down(1, 400, 300);
+        down(2, 600, 300);
+        advance(50);
+        up(1);
+        up(2);
+        advance(1000);
+        assertLog();
+        assertFalse(g.hasLastContent());
+    }
+
+    @Test
+    public void blackAreaStillTakesPinchesAndTheEdgeIsForgiving() {
+        t.setContent(0, 700, 1000, 560);
+        tap(500, 690);
+        advance(1000);
+        assertLog("move 500,0", "down", "up");
+        out.log.clear();
+        down(1, 400, 300);
+        advance(200);
+        down(2, 600, 300);
+        move(200, 300, 800, 300);
+        assertTrue(t.getScale() > 2f);
+        up(1);
+        up(2);
+        advance(1000);
+        assertLog();
+    }
+
+    @Test
+    public void wheelFromTheBlackAreaIsNotSent() {
+        t.setContent(0, 700, 1000, 560);
+        down(1, 400, 300);
+        down(2, 600, 300);
+        move(400, 450, 600, 450);
+        move(400, 800, 600, 800);
+        up(1);
+        up(2);
+        advance(1000);
+        assertLog();
+        // 영상에서 시작하면 보내고, 확대한 뒤에는 검은 자리에서 시작해도 옮겨진다.
+        down(1, 400, 900);
+        down(2, 600, 900);
+        move(400, 1000, 600, 1000);
+        up(1);
+        up(2);
+        assertTrue(out.log.toString(), out.log.stream().anyMatch(s -> s.startsWith("scroll")));
+        out.log.clear();
+        t.zoomBy(1.5f, 500, 980);
+        float x = t.getTranslationX();
+        down(1, 400, 200);
+        down(2, 600, 200);
+        move(300, 200, 500, 200);
+        up(1);
+        up(2);
+        assertTrue(t.getTranslationX() < x);
+        assertLog();
+    }
+
+    @Test
+    public void trackpadModeWorksOnTheBlackArea() {
+        t.setContent(0, 700, 1000, 560);
+        g.setTrackpadMode(true);
+        g.setLastContent(300, 200);
+        tap(500, 300);
+        advance(1000);
+        assertLog("move 300,200", "down", "up");
     }
 }

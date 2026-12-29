@@ -1,52 +1,49 @@
 package com.limelight.folddesk;
 
-/** 창 크기에 맞춰 호스트에 요청할 해상도를 고른다. 가상 모니터에 등록된 크기만 돌려준다. */
-public final class StreamSizing {
-    private static final int[][] SIZES = {
-            {2184, 1968}, {1968, 2184}, // 폴드7 메인
-            {2520, 1080}, {1080, 2520}, // 폴드7 커버
-            {2960, 1848}, {1848, 2960}, // 탭 S8 울트라
-    };
+import android.media.MediaCodecInfo;
+import android.util.Range;
 
-    /** 펼친 폴드에서 요청할 크기를 고르는 설정(기본 SharedPreferences). */
-    public static final String PREF_FOLD_SIZE = "folddesk_fold_size";
-    public static final String FOLD_SIZE_MONITOR = "monitor";
-    public static final String FOLD_SIZE_LARGE = "large";
+import com.limelight.LimeLog;
+import com.limelight.binding.video.MediaCodecHelper;
+
+/** PC에 요청할 화면 크기. PC는 실제 모니터를 그대로 보내므로 기기나 접힘과 상관없이 모니터 크기다. */
+public final class StreamSizing {
+    public static final int MONITOR_WIDTH = 3840, MONITOR_HEIGHT = 2160;
 
     private StreamSizing() {
     }
 
-    /** 창 모양까지 보고 고른다. 펼친 폴드의 영상 자리는 늘 16:9라서 창 비율 대신 설정한 크기를 쓴다. */
-    public static int[] chooseForWindow(int windowWidth, int windowHeight, float density, String foldSize) {
-        if (density > 0f && ToolLayout.shapeOf(windowWidth / density, windowHeight / density)
-                == ToolLayout.Shape.FOLD) {
-            return FOLD_SIZE_LARGE.equals(foldSize) ? new int[]{1920, 1080} : new int[]{3840, 2160};
-        }
-        return choose(windowWidth, windowHeight);
+    /** 모니터 크기를 {w, h}로 돌려준다. 디코더가 그 폭을 받지 못하면 1920×1080이다. 0은 폭을 모른다는 뜻이다. */
+    public static int[] monitor(int decoderWidth) {
+        return decoderWidth > 0 && decoderWidth < MONITOR_WIDTH ? new int[]{1920, 1080}
+                : new int[]{MONITOR_WIDTH, MONITOR_HEIGHT};
     }
 
-    /** 같은 크기가 있으면 그것을, 없으면 방향이 같은 것 중 화면비가 가장 가까운 것을 {w, h}로 돌려준다. */
-    public static int[] choose(int windowWidth, int windowHeight) {
-        int width = Math.max(1, windowWidth);
-        int height = Math.max(1, windowHeight);
-        boolean landscape = width >= height;
-        double target = Math.log((double) width / height);
+    /**
+     * 디코더가 받는 가장 넓은 폭(3840, 1920, 1280). 알 수 없으면 0. MediaCodecHelper를 먼저 준비해 두어야 한다.
+     *
+     * @param h264Only H.264만 쓰도록 설정했으면 HEVC 디코더가 더 넓어도 소용이 없다
+     */
+    public static int decoderWidth(boolean h264Only) {
+        int avc = decoderWidth("video/avc");
+        return h264Only ? avc : Math.max(avc, decoderWidth("video/hevc"));
+    }
 
-        int[] best = null;
-        double bestDiff = Double.MAX_VALUE;
-        for (int[] size : SIZES) {
-            if ((size[0] >= size[1]) != landscape) {
-                continue;
-            }
-            if (size[0] == width && size[1] == height) {
-                return size.clone();
-            }
-            double diff = Math.abs(Math.log((double) size[0] / size[1]) - target);
-            if (diff < bestDiff) {
-                bestDiff = diff;
-                best = size;
-            }
+    private static int decoderWidth(String type) {
+        MediaCodecInfo decoder = MediaCodecHelper.findProbableSafeDecoder(type, -1);
+        if (decoder == null) {
+            return 0;
         }
-        return best.clone();
+        Range<Integer> widths;
+        try {
+            widths = decoder.getCapabilitiesForType(type).getVideoCapabilities().getSupportedWidths();
+        } catch (RuntimeException e) {
+            // 이 물음에 예외를 내는 기기가 있다
+            LimeLog.warning(type + ": " + e);
+            return 0;
+        }
+        LimeLog.info(type + " supported width range: " + widths.getLower() + " - " + widths.getUpper());
+        // 720p도 못 한다고 하면 이 정보는 믿지 않는다
+        return !widths.contains(1280) ? 0 : widths.contains(3840) ? 3840 : widths.contains(1920) ? 1920 : 1280;
     }
 }

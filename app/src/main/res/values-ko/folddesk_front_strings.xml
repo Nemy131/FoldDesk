@@ -34,10 +34,9 @@
     <string name="ff_net_other">다른 네트워크</string>
     <string name="ff_net_vpn_on">%s, VPN 켜짐</string>
     <string name="ff_net_vpn_off">%s, VPN 꺼짐</string>
-    <string name="ff_size_fit">이 기기에 맞춘 화면 (%1$d×%2$d)</string>
+    <string name="ff_size_reduced">PC 모니터 화면, 이 기기에서는 최대 %1$d×%2$d</string>
     <string name="ff_size_fixed">설정한 크기의 화면 (%1$d×%2$d)</string>
-    <string name="ff_size_monitor">모니터와 같은 크기 (3840×2160)</string>
-    <string name="ff_size_large">글자를 크게 (1920×1080)</string>
+    <string name="ff_size_monitor">PC 모니터 그대로, 최대 %1$d×%2$d</string>
     <string name="ff_last_screen">마지막 화면, %s</string>
     <string name="ff_foldtip">접어도 계속 쓰기</string>
     <string name="ff_foldtip_detail">폰 설정에서 한 번 켜야 합니다</string>
@@ -70,9 +69,9 @@
     <string name="ff_nettest">연결 점검</string>
     <string name="ff_nettest_wait">이 네트워크가 필요한 포트를 막는지 알아보는 중입니다. 몇 초 걸립니다.</string>
     <string name="ff_quit">남은 연결 끝내기</string>
-    <string name="ff_quit_detail">PC에 열린 채 남은 화면을 닫습니다</string>
+    <string name="ff_quit_detail">PC에 남은 연결을 닫습니다</string>
     <string name="ff_quit_ask">남은 연결을 끝낼까요?</string>
-    <string name="ff_quit_text">PC에 만든 화면이 사라집니다. 게임을 열어 두었다면 저장하지 않은 내용이 없어질 수 있습니다.</string>
+    <string name="ff_quit_text">PC가 화면 보내기를 끝냅니다. 게임을 열어 두었다면 저장하지 않은 내용이 없어질 수 있습니다.</string>
     <string name="ff_switch">지금 앱 끝내고 열기</string>
     <string name="ff_switch_ask">지금 앱을 끝내고 열까요?</string>
     <string name="ff_switch_text">PC에 다른 앱이 열려 있습니다. 그 앱에서 저장하지 않은 내용이 없어질 수 있습니다.</string>
@@ -120,7 +119,7 @@
     <string name="ff_connecting">바탕화면을 여는 중</string>
     <string name="ff_connecting_app">%s 여는 중</string>
     <string name="ff_connecting_screen">PC 화면을 여는 중</string>
-    <string name="ff_step_screen">PC에 새 화면 요청</string>
+    <string name="ff_step_screen">PC에 화면 요청</string>
     <string name="ff_step_video">영상 통로 연결</string>
     <string name="ff_step_first">첫 화면 받기</string>
     <string name="ff_step_done">끝남</string>
@@ -128,7 +127,7 @@
     <string name="ff_step_soon">1초 뒤 시작</string>
     <string name="ff_step_wait">기다림</string>
     <string name="ff_connect_nothing_sent">아직 PC에 아무것도 보내지 않았습니다.</string>
-    <string name="ff_connect_cancel_closes">취소하면 만들던 PC 화면도 닫습니다.</string>
+    <string name="ff_connect_cancel_closes">취소하면 PC에 요청한 연결도 닫습니다.</string>
     <string name="ff_known">확인된 것</string>
     <string name="ff_todo">할 일</string>
     <string name="ff_unsent">보내지 못한 글</string>
@@ -194,7 +193,7 @@
     <string name="ff_unpaired_2">아래 더하기 단추로 새 숫자를 받습니다.</string>
     <string name="ff_pair_again">다시 등록</string>
     <string name="ff_nostart_label">화면을 열지 못함</string>
-    <string name="ff_nostart_title">PC가 새 화면을 열지 못했습니다</string>
+    <string name="ff_nostart_title">PC가 화면을 보내지 못했습니다</string>
     <string name="ff_nostart_known">PC는 응답했지만 화면 보내기를 시작하지 못했습니다.</string>
     <string name="ff_nostart_unknown">이것만으로는 PC 안의 까닭을 알 수 없습니다.</string>
     <string name="ff_nostart_1">다른 기기가 이 PC에 연결돼 있으면 그쪽을 끊습니다.</string>
@@ -203,14 +202,8 @@
     <string name="ff_unsure_known">PC에 화면을 요청하다가 통신이 끝까지 되지 않았습니다.</string>
     <string name="ff_unsure_unknown">PC가 응답했는지, 네트워크가 끊겼는지는 이 앱이 구분하지 못합니다.</string>
     <string name="ff_set_resolution">화면 크기</string>
-    <string name="ff_set_resolution_detail">이 기기 화면에 맞춤이 가장 또렷합니다</string>
-    <string name="ff_set_fold_size">펼친 화면의 PC 크기</string>
-    <string name="ff_set_fold_size_detail">모니터와 가로세로 크기가 같습니다</string>
-    <string name="ff_set_fold_size_unused">화면 크기가 화면에 맞춤일 때만 적용합니다</string>
-    <string name="ff_resolution_fit">화면에 맞춤</string>
-    <string name="ff_set_fold_size_large">글자와 창이 2배로 크게 보입니다</string>
-    <string name="ff_fold_monitor">모니터와 같게</string>
-    <string name="ff_fold_large">글자 크게</string>
+    <string name="ff_set_resolution_detail">PC 모니터 그대로가 가장 또렷합니다</string>
+    <string name="ff_resolution_monitor">PC 모니터 그대로</string>
     <string name="ff_set_quality">화질</string>
     <string name="ff_set_quality_detail">높을수록 데이터를 많이 씁니다</string>
     <string name="ff_quality_auto">자동</string>
@@ -264,7 +257,7 @@
     <string name="ff_set_auto_connect">앱을 열면 바로 연결</string>
     <string name="ff_set_auto_connect_detail">마지막에 쓴 PC로 연결합니다. 연결을 끊고 돌아왔을 때는 하지 않습니다.</string>
     <string name="ff_set_bitrate">비트레이트</string>
-    <string name="ff_set_bitrate_auto">화면 크기가 화면에 맞춤이면 화질 설정이 정합니다</string>
+    <string name="ff_set_bitrate_auto">화면 크기가 PC 모니터 그대로이면 화질 설정이 정합니다</string>
     <string name="ff_set_pacing">프레임 처리 방식</string>
     <string name="ff_set_stretch">화면 늘려 채우기</string>
     <string name="ff_set_codec">영상 형식(코덱)</string>

@@ -4,7 +4,7 @@ import android.graphics.Bitmap;
 
 import java.util.EnumSet;
 
-/** 화면 크기가 바뀌어 다시 접속할 때 새 액티비티에 넘기는 것. 메모리에만 두고 저장하지 않는다. */
+/** 다시 접속할 때 새 액티비티에 넘기는 것. 메모리에만 두고 저장하지 않는다. */
 public final class StreamState {
     /** 어느 PC의 어느 앱인가. 다른 곳으로 가는 접속에는 아무것도 넘기지 않는다. */
     public String pcUuid;
@@ -22,7 +22,6 @@ public final class StreamState {
     public float pictureLeft, pictureTop;
     public int frameWidth, frameHeight;
 
-    public ToolLayout.Shape shape;
     /** 마지막으로 누른 곳(영상에서의 비율). 누른 적이 없으면 hasFocus가 false다. */
     public boolean hasFocus;
     public float focusX = 0.5f, focusY = 0.5f;

@@ -19,7 +19,7 @@
     <string name="fd_st_zoom_none">확대 풀기, 지금 확대하지 않음</string>
     <string name="fd_st_zoom_now">확대 풀기, 지금 %1$.1f배</string>
     <string name="fd_st_zoomed">확대 %1$.1f배</string>
-    <string name="fd_st_refit">다시 맞추기</string>
+    <string name="fd_st_refit">다시 접속</string>
     <string name="fd_st_place">도구 자리</string>
     <string name="fd_st_connected">연결됨</string>
     <string name="fd_st_weak">연결 약함</string>
@@ -44,11 +44,9 @@
     <string name="fd_st_not_selected">선택 안 됨</string>
     <string name="fd_st_done">마침</string>
     <string name="fd_st_off_title">연결을 끊을까요?</string>
-    <string name="fd_st_off_msg">PC에 만든 이 화면만 사라집니다. 열어 둔 프로그램은 PC에 남습니다.</string>
+    <string name="fd_st_off_msg">이 기기의 연결만 끊습니다. 열어 둔 프로그램은 PC에 남습니다.</string>
     <string name="fd_st_off_stay">계속 쓰기</string>
     <string name="fd_st_hint">단추를 길게 누르면 이름이 나옵니다.</string>
-    <string name="fd_st_old_folded">이전 화면입니다. 접은 화면을 받는 중</string>
-    <string name="fd_st_old_unfolded">이전 화면입니다. 펼친 화면을 받는 중</string>
     <string name="fd_st_old_new">이전 화면입니다. 새 화면을 받는 중</string>
     <string name="fd_st_wait_new">새 화면을 받은 뒤에 눌러 주세요.</string>
     <string name="fd_st_unsent_title">보내지 못한 글</string>

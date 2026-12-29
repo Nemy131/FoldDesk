@@ -33,8 +33,7 @@
     <string name="fd_tb_zoom_reset_desc">Reset zoom to fit the screen</string>
     <string name="fd_tb_quality">Quality</string>
     <string name="fd_tb_quality_value">Quality: %1$s</string>
-    <string name="fd_tb_refit">Refit screen</string>
-    <string name="fd_tb_refit_desc">Reconnect to match this screen</string>
+    <string name="fd_tb_refit_desc">Reconnect to the PC</string>
     <string name="fd_tb_disconnect">Disconnect</string>
     <string name="fd_tb_expand">Open toolbar</string>
     <string name="fd_tb_collapse">Close toolbar</string>

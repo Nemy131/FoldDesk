@@ -127,7 +127,7 @@ public class StreamToolbarLayoutTest {
         layout();
     }
 
-    /** PC 화면 대신 격자를 영상 자리에 그리고 그 위에 도구를 그린다. */
+    /** 16:9인 PC 화면 대신 격자를 영상 자리에 그리고 그 위에 도구를 그린다. */
     private void shot(String state) throws Exception {
         settle();
         Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
@@ -135,13 +135,16 @@ public class StreamToolbarLayoutTest {
         canvas.drawColor(Color.BLACK);
         Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         paint.setColor(Color.rgb(226, 231, 238));
-        canvas.drawRect(frame, paint);
+        int w = Math.min(frame.width(), frame.height() * 16 / 9), h = Math.min(frame.height(), frame.width() * 9 / 16);
+        Rect video = new Rect(0, 0, w, h);
+        video.offsetTo(frame.left + (frame.width() - w) / 2, frame.top + toolbar.getVideoTop(w, h));
+        canvas.drawRect(video, paint);
         paint.setColor(Color.rgb(170, 184, 204));
         for (int i = 0; i <= 10; i++) {
-            float x = frame.left + frame.width() * i / 10f;
-            float y = frame.top + frame.height() * i / 10f;
-            canvas.drawLine(x, frame.top, x, frame.bottom, paint);
-            canvas.drawLine(frame.left, y, frame.right, y, paint);
+            float x = video.left + w * i / 10f;
+            float y = video.top + h * i / 10f;
+            canvas.drawLine(x, video.top, x, video.bottom, paint);
+            canvas.drawLine(video.left, y, video.right, y, paint);
         }
         toolbar.draw(canvas);
         if (toolbar.getToolLayout().keyboardShown) {
@@ -245,7 +248,9 @@ public class StreamToolbarLayoutTest {
             checkViews("open");
             shot("open");
             assertTrue(frame.width() < width);
-            assertEquals((float) width / height, (float) frame.width() / frame.height(), 0.01f);
+            // 휴대폰 폭에서는 도구가 쓰고 남은 자리를 모두 영상에 준다.
+            int free = frame.width() * frame.height();
+            assertTrue(name + " " + frame, free > width * (long) height * (font > 1 ? 0.4 : 0.6));
             View flip = find(activity.getString(R.string.fd_st_more_desc));
             if (flip != null) {
                 tap(flip);
@@ -580,7 +585,6 @@ public class StreamToolbarLayoutTest {
     @Test
     public void previousPictureNoteStaysClearOfTheCamera() throws Exception {
         StreamState state = new StreamState();
-        state.shape = isFold() ? ToolLayout.Shape.PHONE : ToolLayout.Shape.FOLD;
         state.picture = Bitmap.createBitmap(600, 600, Bitmap.Config.ARGB_8888);
         state.picture.eraseColor(Color.rgb(226, 231, 238));
         state.pictureScale = 3f;
@@ -588,7 +592,7 @@ public class StreamToolbarLayoutTest {
         boolean wide = width > height;
         int left = wide ? 100 : 0;
         int top = wide ? 0 : 100;
-        picture.setShape(toolbar.getShape(), left, top, 0);
+        picture.setInsets(left, top, 0);
         picture.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
         picture.layout(0, 0, width, height);

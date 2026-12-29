@@ -991,6 +991,11 @@ public final class StreamToolbar extends FrameLayout {
         }
     }
 
+    /** 확대하지 않은 영상(px)의 윗변을 영상 틀에서 잰 자리. */
+    public int getVideoTop(int videoWidth, int videoHeight) {
+        return layout == null ? 0 : Math.round(layout.videoTop(videoWidth / density, videoHeight / density) * density);
+    }
+
     private void notifyVideoLayout() {
         if (layout == null || dragging) {
             return; // 끄는 동안에는 띠만 따라 움직이고 영상은 놓을 때 한 번 맞춘다.

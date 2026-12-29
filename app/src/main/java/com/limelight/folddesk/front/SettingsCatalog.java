@@ -77,8 +77,6 @@ final class SettingsCatalog {
     static final class Device {
         boolean touchscreen = true, shield, motionSensors = true, ownSensors = true, usbHost = true, pip = true,
                 vibrator = true, vibratorStrength = true, hdr = true, foldable;
-        /** 지금 펼친 화면인지 */
-        boolean unfolded;
     }
 
     private SettingsCatalog() { }
@@ -118,12 +116,6 @@ final class SettingsCatalog {
                 R.array.resolution_names, R.array.resolution_values, "auto").icon(R.drawable.fdi_fit);
     }
 
-    private static Item foldSize() {
-        return list(FrontPrefs.FOLD_SIZE, R.string.ff_set_fold_size, R.string.ff_set_fold_size_detail,
-                new int[]{R.string.ff_fold_monitor, R.string.ff_fold_large}, new String[]{"monitor", "large"},
-                "monitor").icon(R.drawable.fdi_pc);
-    }
-
     private static Item pip() {
         return toggle(PIP, R.string.ff_set_pip, R.string.ff_set_pip_detail, false).icon(R.drawable.fdi_pip);
     }
@@ -131,7 +123,7 @@ final class SettingsCatalog {
     /** 첫 장의 항목 */
     static List<Item> main(Device device) {
         List<Item> items = new ArrayList<>();
-        items.add(device.unfolded ? foldSize() : resolution());
+        items.add(resolution());
         items.add(list(FrontPrefs.QUALITY, R.string.ff_set_quality, R.string.ff_set_quality_detail,
                 new int[]{R.string.ff_quality_auto, R.string.ff_quality_high, R.string.ff_quality_saver},
                 new String[]{"0", "1", "2"}, "0").icon(R.drawable.fdi_gauge));
@@ -173,11 +165,6 @@ final class SettingsCatalog {
         bitrate.divisor = 1000;
         bitrate.unit = R.string.suffix_seekbar_bitrate_mbps;
         Group video = new Group(R.string.ff_group_video, R.drawable.fdi_film);
-        if (device.unfolded) {
-            video.items.add(resolution());
-        } else if (device.foldable) {
-            video.items.add(foldSize());
-        }
         video.items.add(bitrate);
         video.items.add(list("frame_pacing", R.string.ff_set_pacing, R.string.summary_frame_pacing,
                 R.array.video_frame_pacing_names, R.array.video_frame_pacing_values, "latency"));

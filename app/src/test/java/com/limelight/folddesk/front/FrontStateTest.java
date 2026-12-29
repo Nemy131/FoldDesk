@@ -82,7 +82,7 @@ public class FrontStateTest {
     @Test
     public void everyOldSettingIsStillThereWithTheSameValues() throws Exception {
         SettingsCatalog.Device cover = new SettingsCatalog.Device(), fold = new SettingsCatalog.Device();
-        fold.foldable = fold.unfolded = true;
+        fold.foldable = true;
         for (SettingsCatalog.Device device : new SettingsCatalog.Device[]{cover, fold}) {
             Map<String, SettingsCatalog.Item> items = catalog(device);
             int old = 0;
@@ -280,6 +280,26 @@ public class FrontStateTest {
         assertNull("only once", shadowOf(view).getNextStartedActivity());
     }
 
+    // ---- 화면 크기 글 ----
+
+    /** 어느 창에서도 모니터 크기이고, 예전 판의 "글자 크게"는 남아 있어도 쓰지 않는다. */
+    @Test
+    public void homeNamesTheMonitorSize() {
+        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
+        prefs.edit().putString("folddesk_fold_size", "large").commit();
+        for (String window : new String[]{"ko-w411dp-h960dp-port-420dpi", "ko-w750dp-h832dp-port-420dpi",
+                "ko-w1480dp-h924dp-land-320dpi"}) {
+            RuntimeEnvironment.setQualifiers(window);
+            HomeActivity home = Robolectric.buildActivity(PcView.class, LAUNCHER).setup().get();
+            assertEquals(window, "PC 모니터 그대로, 최대 3840×2160",
+                    org.robolectric.util.ReflectionHelpers.callInstanceMethod(HomeActivity.class, home, "sizeText"));
+        }
+        prefs.edit().putString("list_resolution", "1920x1080").commit();
+        HomeActivity home = Robolectric.buildActivity(PcView.class, LAUNCHER).setup().get();
+        assertEquals("설정한 크기의 화면 (1920×1080)",
+                org.robolectric.util.ReflectionHelpers.callInstanceMethod(HomeActivity.class, home, "sizeText"));
+    }
+
     // ---- 약속한 저장값 ----
 
     @Test
@@ -290,9 +310,10 @@ public class FrontStateTest {
         }
         assertEquals(new HashSet<>(List.of("cover=right/mid", "fold=right/mid", "tab=left/mid")), places);
         SettingsCatalog.Device fold = new SettingsCatalog.Device();
-        fold.unfolded = true;
+        fold.foldable = true;
         Map<String, SettingsCatalog.Item> items = catalog(fold);
-        assertEquals("monitor", items.get("folddesk_fold_size").def);
+        assertFalse(items.containsKey("folddesk_fold_size"));
+        assertEquals("auto", items.get("list_resolution").def);
         assertEquals("swap", items.get("folddesk_now_slot").def);
         assertFalse(items.get("folddesk_auto_connect").on);
         assertFalse(items.get("folddesk_last_screen").on);

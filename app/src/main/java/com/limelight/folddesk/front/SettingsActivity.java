@@ -6,14 +6,12 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
-import android.media.MediaCodecInfo;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Vibrator;
 import android.preference.PreferenceManager;
 import android.provider.Settings;
-import android.util.Range;
 import android.view.Display;
 import android.view.Gravity;
 import android.view.View;
@@ -29,6 +27,7 @@ import com.limelight.PcView;
 import com.limelight.R;
 import com.limelight.binding.input.virtual_controller.VirtualControllerConfigurationLoader;
 import com.limelight.binding.video.MediaCodecHelper;
+import com.limelight.folddesk.StreamSizing;
 import com.limelight.folddesk.front.SettingsCatalog.Group;
 import com.limelight.folddesk.front.SettingsCatalog.Item;
 import com.limelight.folddesk.ui.FdUi;
@@ -166,7 +165,6 @@ public class SettingsActivity extends FrontActivity {
         device.vibrator = vibrator != null && vibrator.hasVibrator();
         device.vibratorStrength = device.vibrator && vibrator.hasAmplitudeControl();
         device.foldable = DeviceShape.isFoldable(this);
-        device.unfolded = DeviceShape.device(this) == DeviceShape.FOLD;
 
         Display display = UiHelper.getDisplay(this);
         device.hdr = false;
@@ -192,23 +190,9 @@ public class SettingsActivity extends FrontActivity {
             maxFps = Math.max(maxFps, mode.getRefreshRate());
         }
         MediaCodecHelper.initialize(this, GlPreferences.readPreferences(this).glRenderer);
-        addDecoder("video/avc");
-        addDecoder("video/hevc");
+        maxWidth = Math.max(maxWidth, StreamSizing.decoderWidth(false));
         LimeLog.info("Maximum resolution slot: " + maxWidth);
         applyLimits();
-    }
-
-    private void addDecoder(String type) {
-        MediaCodecInfo decoder = MediaCodecHelper.findProbableSafeDecoder(type, -1);
-        if (decoder == null) {
-            return;
-        }
-        Range<Integer> widths = decoder.getCapabilitiesForType(type).getVideoCapabilities().getSupportedWidths();
-        LimeLog.info(type + " supported width range: " + widths.getLower() + " - " + widths.getUpper());
-        // 720p도 못 한다고 하면 이 정보는 믿지 않는다
-        if (widths.contains(1280)) {
-            maxWidth = Math.max(maxWidth, widths.contains(3840) ? 3840 : widths.contains(1920) ? 1920 : 1280);
-        }
     }
 
     /** 이 기기가 할 수 없는 값이 저장되어 있으면 할 수 있는 값으로 낮춘다. */
@@ -283,7 +267,7 @@ public class SettingsActivity extends FrontActivity {
                     return value;
                 }
                 if (SettingsCatalog.RESOLUTION.equals(item.key) && "auto".equals(value)) {
-                    return getString(R.string.ff_resolution_fit);
+                    return getString(R.string.ff_resolution_monitor);
                 }
                 String[] values = values(item), names = names(item);
                 for (int i = 0; i < values.length; i++) {
@@ -332,10 +316,6 @@ public class SettingsActivity extends FrontActivity {
                         : shape == DeviceShape.FOLD ? R.string.ff_place_detail_fold : R.string.ff_place_detail_cover);
             case SettingsCatalog.TRACKPAD:
                 return getString("true".equals(value(item)) ? R.string.ff_set_touch_pad : R.string.ff_set_touch_direct);
-            case FrontPrefs.FOLD_SIZE:
-                return getString(!isFitToScreen() ? R.string.ff_set_fold_size_unused
-                        : "large".equals(value(item)) ? R.string.ff_set_fold_size_large
-                        : R.string.ff_set_fold_size_detail);
             case SettingsCatalog.BITRATE:
                 return getString(isEnabled(item) ? item.detail : R.string.ff_set_bitrate_auto);
             case SettingsCatalog.HDR:
@@ -355,14 +335,14 @@ public class SettingsActivity extends FrontActivity {
         return SettingsCatalog.TRACKPAD.equals(item.key) && "true".equals(value) ? R.drawable.fdi_pad : item.icon;
     }
 
-    private boolean isFitToScreen() {
+    private boolean isMonitorSize() {
         return "auto".equals(prefs.getString(SettingsCatalog.RESOLUTION, "auto"));
     }
 
     private boolean isEnabled(Item item) {
         if (SettingsCatalog.BITRATE.equals(item.key)) {
-            // 화면에 맞춤이면 "화질"이 비트레이트를 정한다
-            return !isFitToScreen();
+            // PC 모니터 그대로이면 "화질"이 비트레이트를 정한다
+            return !isMonitorSize();
         }
         if (SettingsCatalog.HDR.equals(item.key)) {
             return !hdrBroken;
@@ -456,7 +436,7 @@ public class SettingsActivity extends FrontActivity {
     void pick(Item item) {
         FdSheet sheet = new FdSheet(this, getString(item.title));
         CharSequence detail = detail(item);
-        if (detail != null && !SettingsCatalog.TRACKPAD.equals(item.key) && !FrontPrefs.FOLD_SIZE.equals(item.key)) {
+        if (detail != null && !SettingsCatalog.TRACKPAD.equals(item.key)) {
             sheet.small(detail);
         }
         String[] values = values(item), names = names(item);
@@ -580,7 +560,6 @@ public class SettingsActivity extends FrontActivity {
 
     @Override
     protected void build() {
-        device.unfolded = DeviceShape.device(this) == DeviceShape.FOLD;
         rows.clear();
         DeviceShape shape = DeviceShape.layout(this);
         List<Item> main = SettingsCatalog.main(device);

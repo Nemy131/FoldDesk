@@ -25,8 +25,7 @@
     <string name="fd_tb_zoom_reset_desc">확대를 풀고 화면에 맞추기</string>
     <string name="fd_tb_quality">화질</string>
     <string name="fd_tb_quality_value">화질: %1$s</string>
-    <string name="fd_tb_refit">화면 다시 맞추기</string>
-    <string name="fd_tb_refit_desc">다시 접속해 이 화면에 맞추기</string>
+    <string name="fd_tb_refit_desc">PC에 다시 접속</string>
     <string name="fd_tb_disconnect">연결 끊기</string>
     <string name="fd_tb_expand">도구 막대 열기</string>
     <string name="fd_tb_collapse">도구 막대 접기</string>

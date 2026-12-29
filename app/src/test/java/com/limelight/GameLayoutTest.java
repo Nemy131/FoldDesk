@@ -68,23 +68,24 @@ public class GameLayoutTest extends GameTestBase {
         assertTrue(frame.getWidth() < full);
         assertCorners();
 
-        // 틀 안 (100, 200)을 중심으로 4배: 그 점은 제자리이고 왼쪽 위 모서리는 -300, -600으로 간다.
+        // 영상 안 (100, 200)을 중심으로 6배: 그 점은 제자리이고 영상의 왼쪽 위 모서리는 -500, -1000만큼 간다.
         ViewportTransform viewport = get("viewport");
-        viewport.zoomBy(4f, 100, 200);
+        float top = video.getTop() - 1000;
+        viewport.zoomBy(6f, 100, video.getTop() + 200);
         call("applyViewportTransform");
         float w = video.getWidth();
         float h = video.getHeight();
-        assertTap(frame.getLeft() + 333, frame.getTop() + 444, (333 + 300) / 4f / w, (444 + 600) / 4f / h);
+        assertTap(frame.getLeft() + 333, frame.getTop() + 444, (333 + 500) / 6f / w, (444 - top) / 6f / h);
 
         // 도구를 닫아 틀이 커지면 배율은 그대로이고, 가운데 보이던 곳이 새 틀의 가운데에 온다.
-        float centerX = (w / 2 + 300) / 4f / w;
-        float centerY = (h / 2 + 600) / 4f / h;
+        float centerX = (w / 2 + 500) / 6f / w;
+        float centerY = (frame.getHeight() / 2f - top) / 6f / h;
         toolbar.setOpen(false);
         assertFrameMatches();
         assertEquals(full, frame.getWidth());
         w = video.getWidth();
         h = video.getHeight();
-        assertTap(333, 444, centerX + (333 - w / 2) / 4f / w, centerY + (444 - h / 2) / 4f / h);
+        assertTap(333, 444, centerX + (333 - w / 2) / 6f / w, centerY + (444 - frame.getHeight() / 2f) / 6f / h);
     }
 
     @Test
@@ -136,12 +137,12 @@ public class GameLayoutTest extends GameTestBase {
         open("w411dp-h960dp-port-420dpi");
         connect();
         toolbar.restoreModifiers(Arrays.asList(StreamToolbar.Modifier.CTRL));
-        // 틀 안 (200, 300)을 중심으로 2배: 왼쪽 위 모서리는 -200, -300으로 간다.
+        // 영상 안 (200, 300)을 중심으로 6배: 왼쪽 위 모서리는 -1000, -1500만큼 간다.
         ViewportTransform viewport = get("viewport");
-        viewport.zoomBy(2f, 200, 300);
+        viewport.zoomBy(6f, 200, video.getTop() + 300);
         call("applyViewportTransform");
-        float centerX = (frame.getWidth() / 2f + 200) / 2 / frame.getWidth();
-        float centerY = (frame.getHeight() / 2f + 300) / 2 / frame.getHeight();
+        float centerX = (frame.getWidth() / 2f + 1000) / 6 / video.getWidth();
+        float centerY = (frame.getHeight() / 2f - video.getTop() + 1500) / 6 / video.getHeight();
         HeldInput held = get("heldInput");
         held.text("쓰던 글");
 
@@ -152,8 +153,8 @@ public class GameLayoutTest extends GameTestBase {
         // 새 장면이 올 때까지는 누름도 글도 보내지 않는다.
         FakeCopy.result = PixelCopy.ERROR_SOURCE_NO_DATA;
         connect();
-        touch(MotionEvent.ACTION_DOWN, 300, 300);
-        touch(MotionEvent.ACTION_UP, 300, 300);
+        touch(MotionEvent.ACTION_DOWN, 300, frame.getHeight() / 2f);
+        touch(MotionEvent.ACTION_UP, 300, frame.getHeight() / 2f);
         settle();
         assertEquals("[]", log());
         FakeCopy.result = PixelCopy.SUCCESS;

@@ -7,9 +7,7 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import android.content.Intent;
-import android.content.res.Configuration;
 import android.os.SystemClock;
-import android.util.DisplayMetrics;
 import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -59,23 +57,6 @@ public class GameReconnectTest extends GameTestBase {
         tap((pad.x + 60) * density(), (pad.y + 60) * density());
     }
 
-    /** 창 크기만 바뀐다. 액티비티는 그대로다. */
-    private void resize(String qualifiers) throws Exception {
-        RuntimeEnvironment.setQualifiers(qualifiers);
-        Configuration config = new Configuration(RuntimeEnvironment.getApplication().getResources().getConfiguration());
-        DisplayMetrics metrics = RuntimeEnvironment.getApplication().getResources().getDisplayMetrics();
-        game.getResources().updateConfiguration(config, metrics);
-        View root = game.getWindow().getDecorView();
-        game.onConfigurationChanged(config);
-        root.dispatchConfigurationChanged(config);
-        // 시험 환경의 창은 처음 크기에 머무르므로 내용의 크기를 직접 준다.
-        View content = (View) frame.getParent();
-        content.getLayoutParams().width = metrics.widthPixels;
-        content.getLayoutParams().height = metrics.heightPixels;
-        content.requestLayout();
-        idle(100);
-    }
-
     // ---- 마지막 위치 ----
 
     @Test
@@ -111,7 +92,7 @@ public class GameReconnectTest extends GameTestBase {
     public void typedLineStaysAboveTheKeyboardAfterReconnect() throws Exception {
         open(COVER);
         connect();
-        tap(200, frame.getHeight() * 0.9f);
+        tap(200, video.getTop() + video.getHeight() * 0.9f);
         restart();
         connect();
         int keyboard = Math.round(300 * density());
@@ -137,7 +118,7 @@ public class GameReconnectTest extends GameTestBase {
     public void nothingFollowsToAnotherPcEvenIfTheIntentComesTwice() throws Exception {
         openFor("first-pc");
         connect();
-        tap(200, 200);
+        tap(200, video.getTop() + 200);
         toolbar.restoreModifiers(Arrays.asList(StreamToolbar.Modifier.CTRL));
         HeldInput held = get("heldInput");
         held.text("첫 PC에 쓰던 글");
@@ -187,7 +168,6 @@ public class GameReconnectTest extends GameTestBase {
     public void pictureKeepsTheSizeFromBeforeUnfolding() throws Exception {
         open(COVER);
         connect();
-        this.<com.limelight.preferences.PreferenceConfiguration>get("prefConfig").autoResolution = true;
         float shown = video.getWidth();
         int frameWidth = frame.getWidth();
         int frameHeight = frame.getHeight();
@@ -201,14 +181,12 @@ public class GameReconnectTest extends GameTestBase {
         assertEquals(shown, state.picture.getWidth() * state.pictureScale, 1f);
         assertEquals(frameWidth, state.frameWidth);
         assertEquals(frameHeight, state.frameHeight);
-        assertEquals(ToolLayout.Shape.PHONE, state.shape);
     }
 
     @Test
     public void unfoldingAndFoldingBackUsesTheCurrentSize() throws Exception {
         open(COVER);
         connect();
-        this.<com.limelight.preferences.PreferenceConfiguration>get("prefConfig").autoResolution = true;
         resize(FOLD);
         assertNotNull(get("beforeResize"));
         resize(COVER);
@@ -220,7 +198,6 @@ public class GameReconnectTest extends GameTestBase {
         settle();
         StreamState state = get("savedState");
         assertEquals(shown, state.picture.getWidth() * state.pictureScale, 1f);
-        assertEquals(ToolLayout.Shape.PHONE, state.shape);
     }
 
     @Test
@@ -289,12 +266,6 @@ public class GameReconnectTest extends GameTestBase {
         event.recycle();
     }
 
-    private void grab() throws Exception {
-        java.lang.reflect.Method grab = Game.class.getDeclaredMethod("setInputGrabState", boolean.class);
-        grab.setAccessible(true);
-        grab.invoke(game, true);
-    }
-
     @Test
     public void capturedMouseDoesNotClickWhatIsNotVisible() throws Exception {
         open(COVER);
@@ -312,21 +283,6 @@ public class GameReconnectTest extends GameTestBase {
         mouse(MotionEvent.ACTION_BUTTON_PRESS, source, MotionEvent.BUTTON_PRIMARY);
         mouse(MotionEvent.ACTION_BUTTON_RELEASE, source, 0);
         assertEquals("[down1, up1]", FakeBridge.log.stream().filter(s -> !s.equals("delta")).toList().toString());
-    }
-
-    @Test
-    public void mouseCountsAsInputButHoverDoesNot() throws Exception {
-        open(COVER);
-        connect();
-        grab();
-        set(game, "lastInputTime", 1L);
-        mouse(MotionEvent.ACTION_HOVER_MOVE, InputDevice.SOURCE_MOUSE, 0);
-        assertEquals(1L, (long) get("lastInputTime"));
-        mouse(MotionEvent.ACTION_MOVE, InputDevice.SOURCE_MOUSE_RELATIVE, MotionEvent.BUTTON_PRIMARY);
-        assertEquals(SystemClock.uptimeMillis(), (long) get("lastInputTime"));
-        set(game, "lastInputTime", 1L);
-        mouse(MotionEvent.ACTION_SCROLL, InputDevice.SOURCE_MOUSE, 0);
-        assertEquals(SystemClock.uptimeMillis(), (long) get("lastInputTime"));
     }
 
     // ---- 첫 장면이 오지 않음 ----
@@ -387,7 +343,7 @@ public class GameReconnectTest extends GameTestBase {
         FakeCopy.result = PixelCopy.ERROR_SOURCE_NO_DATA;
         connect();
         type(KeyEvent.KEYCODE_A);
-        tap(300, 300);
+        tap(300, video.getTop() + 100);
         assertEquals("[]", log());
         frameArrives();
         assertEquals("[key41+0, keyUp41+0]", log());
@@ -403,11 +359,12 @@ public class GameReconnectTest extends GameTestBase {
         resize("w1080dp-h2520dp-port-160dpi");
         settle();
         FakeBridge.log.clear();
-        touch(MotionEvent.ACTION_DOWN, 300, 300);
+        float y = video.getTop() + 100;
+        touch(MotionEvent.ACTION_DOWN, 300, y);
         idle(100);
-        touch(MotionEvent.ACTION_MOVE, 314, 300);
+        touch(MotionEvent.ACTION_MOVE, 314, y);
         assertEquals("[move, down1, move]", log());
-        touch(MotionEvent.ACTION_UP, 314, 300);
+        touch(MotionEvent.ACTION_UP, 314, y);
     }
 
     // ---- 화면을 끄고 자리를 비움 ----

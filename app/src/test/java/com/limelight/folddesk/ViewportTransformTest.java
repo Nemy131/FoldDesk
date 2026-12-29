@@ -227,17 +227,35 @@ public class ViewportTransformTest {
         t.zoomBy(3f, 500, 900);
         float x = t.toContentX(500) / 1000;
         float y = t.toContentY(1000) / 2000;
-        t.setLayout(880, 1760, 0, 0, 880, 1760);
+        t.setLayout(880, 1760, 0, 0, 880, 1760, 0, 0);
         assertEquals(3f, t.getScale(), EPS);
         assertEquals(x, t.toContentX(440) / 880, 0.001f);
         assertEquals(y, t.toContentY(880) / 1760, 0.001f);
-        t.setLayout(1000, 2000, 0, 0, 1000, 2000);
+        t.setLayout(1000, 2000, 0, 0, 1000, 2000, 0, 0);
         assertEquals(x, t.toContentX(500) / 1000, 0.001f);
+    }
+
+    /** 가림이 자리와 함께 바뀌어도, 가운데는 사용자가 보던 옛 자리의 것이다. */
+    @Test
+    public void centerIsTakenFromWhatWasVisibleBeforeTheInsetChanged() {
+        t.setBottomInset(800);
+        t.restore(6f, 0.5f, 0.3f);
+        assertEquals(600, t.toContentY(600), EPS);
+        t.setLayout(1900, 1000, 0, 0, 1900, 1000, 0, 0);
+        assertEquals(300, t.toContentY(500), EPS);
+        assertEquals(950, t.toContentX(950), EPS);
+        t.setLayout(1000, 2000, 0, 0, 1000, 2000, 800, 0);
+        assertEquals(600, t.toContentY(600), EPS);
+        // 자리가 그대로면 가림만 바뀌고 움직이지 않는다.
+        float y = t.getTranslationY();
+        t.setLayout(1000, 2000, 0, 0, 1000, 2000, 300, 0);
+        assertEquals(300, t.getBottomInset(), 0f);
+        assertEquals(y, t.getTranslationY(), 0f);
     }
 
     @Test
     public void unzoomedVideoFillsTheNewFrame() {
-        t.setLayout(880, 1760, 0, 0, 880, 1760);
+        t.setLayout(880, 1760, 0, 0, 880, 1760, 0, 0);
         assertTranslation(0, 0);
         assertEquals(0, t.toContentX(0), EPS);
         assertEquals(880, t.toContentX(880), EPS);
@@ -271,5 +289,32 @@ public class ViewportTransformTest {
             assertTrue(scale >= 1 && w * scale <= Short.MAX_VALUE);
         }
         assertTrue(ViewportTransform.positionScale(953, 2226) > 1);
+    }
+
+    @Test
+    public void narrowVideoZoomsUntilItsDetailIsVisible() {
+        t.setDetailWidth(9000);
+        t.zoomBy(100f, 500, 1000);
+        assertEquals(9f, t.getScale(), EPS);
+        assertEquals(500, t.toContentX(500), EPS);
+        // 넓은 자리에서는 전과 같은 6배이고, 넘친 배율은 가운데를 지키며 줄인다.
+        t.setLayout(2000, 2000, 0, 0, 2000, 1125, 0, 0);
+        assertEquals(ViewportTransform.MAX_SCALE, t.getScale(), 0f);
+        assertEquals(1000, t.toContentX(1000), EPS);
+        t.setLayout(1000, 2000, 0, 0, 1000, 562, 0, 0);
+        assertEquals("다시 좁아져도 저절로 커지지 않는다", 6f, t.getScale(), 0f);
+        t.restore(20f, 0.5f, 0.5f);
+        assertEquals(9f, t.getScale(), 0f);
+    }
+
+    @Test
+    public void outsideMeansFarFromTheVideo() {
+        t.setContent(0, 700, 1000, 560);
+        assertFalse(t.isOutside(500, 900, 24));
+        assertFalse(t.isOutside(500, 680, 24));
+        assertTrue(t.isOutside(500, 670, 24));
+        assertTrue(t.isOutside(500, 1290, 24));
+        t.zoomBy(3f, 500, 900);
+        assertFalse(t.isOutside(500, 670, 24));
     }
 }

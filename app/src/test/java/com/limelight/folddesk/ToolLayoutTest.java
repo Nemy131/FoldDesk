@@ -287,7 +287,7 @@ public class ToolLayoutTest {
             float w = layout.view.w * d;
             float h = layout.view.h * d;
             ViewportTransform t = new ViewportTransform();
-            t.setLayout(w, h, 0, 0, w, h);
+            t.setLayout(w, h, 0, 0, w, h, 0, 0);
             t.setBottomInset(layout.bottomInset * d);
             float visible = h - layout.bottomInset * d;
             for (float zoom : new float[]{1f, 2.5f, 6f}) {
@@ -304,5 +304,38 @@ public class ToolLayoutTest {
                 }
             }
         });
+    }
+
+    /** 세로 창에서는 영상이 닫힌 띠, 키보드, 카메라 구멍을 피한다. 자리가 있으면 겹치지 않는다. */
+    @Test
+    public void videoStaysClearOfTheToolsWheneverThereIsRoom() {
+        int[] free = {0};
+        forAll((name, in, layout) -> {
+            float w = Math.min(layout.view.w, layout.view.h * 16f / 9f);
+            float h = w * 9f / 16f;
+            float top = layout.videoTop(w, h);
+            float y = layout.view.y + top;
+            assertTrue(name, top >= -EPS && top + h <= layout.view.h + EPS);
+            float end = Math.min(layout.view.bottom() - layout.bottomInset, in.height - in.safeBottom);
+            boolean fits = Math.max(layout.view.y, in.safeTop) + h <= end;
+            if (!fits) {
+                assertEquals(name, (layout.view.h - h) / 2f, top, EPS);
+                return;
+            }
+            assertTrue(name, y >= in.safeTop - EPS && y + h <= end + EPS);
+            if (layout.strip != null && Math.max(layout.strip.y - in.safeTop, end - layout.strip.bottom()) >= h) {
+                ToolLayout.Box video = new ToolLayout.Box(layout.view.x + (layout.view.w - w) / 2f, y, w, h);
+                assertFalse(name + " " + video + " " + layout.strip, overlaps(video, layout.strip));
+                free[0]++;
+            }
+        });
+        assertTrue(String.valueOf(free[0]), free[0] > 200);
+
+        // 접은 화면: 띠(564~726) 바로 위에 붙는다. 띠를 위로 옮기면 가운데로 돌아온다.
+        float h = 411f * 9f / 16f;
+        assertEquals(564f - h, ToolLayout.compute(input(411, 960, 0, true, false, 1f)).videoTop(411, h), 0.5f);
+        ToolLayout.Input up = input(411, 960, 0, true, false, 1f);
+        up.offset = -400;
+        assertEquals((960 - h) / 2f, ToolLayout.compute(up).videoTop(411, h), 0.5f);
     }
 }

@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="resolution_auto">Fit to screen (recommended)</string>
-    <string name="fd_restart_reconnecting">Adjusting to the screen…</string>
+    <string name="resolution_auto">Same as the PC monitor (recommended)</string>
     <string name="fd_quality_auto">auto</string>
     <string name="fd_quality_high">high</string>
     <string name="fd_quality_saver">data saver</string>

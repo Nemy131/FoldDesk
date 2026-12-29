@@ -590,8 +590,9 @@ public class PreferenceConfiguration {
 
         // Checkbox preferences
         config.disableWarnings = prefs.getBoolean(DISABLE_TOASTS_PREF_STRING, DEFAULT_DISABLE_TOASTS);
-        config.enableSops = prefs.getBoolean(SOPS_PREF_STRING, DEFAULT_SOPS) ||
-                config.autoResolution; // The host only changes its resolution when this is set
+        // Lets the host switch its monitor to our resolution. We want the monitor as it is, even if we ask for
+        // a smaller picture of it.
+        config.enableSops = prefs.getBoolean(SOPS_PREF_STRING, DEFAULT_SOPS) && !config.autoResolution;
         config.stretchVideo = prefs.getBoolean(STRETCH_PREF_STRING, DEFAULT_STRETCH);
         config.playHostAudio = prefs.getBoolean(HOST_AUDIO_PREF_STRING, DEFAULT_HOST_AUDIO);
         config.smallIconMode = prefs.getBoolean(SMALL_ICONS_PREF_STRING, getDefaultSmallMode(context));

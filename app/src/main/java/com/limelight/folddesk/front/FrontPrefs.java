@@ -7,7 +7,6 @@ import android.preference.PreferenceManager;
 /** 새 화면들이 쓰는 저장값. */
 public final class FrontPrefs {
     /** 기본 저장소에 두는 설정 */
-    public static final String FOLD_SIZE = "folddesk_fold_size";
     public static final String NOW_SLOT = "folddesk_now_slot";
     public static final String AUTO_CONNECT = "folddesk_auto_connect";
     public static final String LAST_SCREEN = "folddesk_last_screen";

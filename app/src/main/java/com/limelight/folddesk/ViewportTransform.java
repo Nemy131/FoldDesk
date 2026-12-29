@@ -6,7 +6,9 @@ package com.limelight.folddesk;
  * <p>화면 좌표 = left + translation + content * scale (pivot은 0,0).
  */
 public final class ViewportTransform {
-    public static final float MIN_SCALE = 1f, MAX_SCALE = 6f;
+    public static final float MIN_SCALE = 1f;
+    /** 넓은 화면의 최대 배율. 좁은 화면에서는 {@link #setDetailWidth}가 더 늘린다. */
+    public static final float MAX_SCALE = 6f;
 
     /** 이보다 작은 배율은 손 떨림으로 보고 확대되지 않은 것으로 친다. */
     private static final float ZOOMED_THRESHOLD = 1.01f;
@@ -15,6 +17,7 @@ public final class ViewportTransform {
     private float left, top, contentWidth, contentHeight;
     private float bottomInset;
     private float leftInset;
+    private float detailWidth;
     private float scale = MIN_SCALE;
     private float translationX, translationY;
 
@@ -42,10 +45,12 @@ public final class ViewportTransform {
 
     /**
      * 뷰포트와 콘텐츠의 자리를 한꺼번에 바꾼다. 확대 중이면 가운데 보이던 내용을 가운데에 둔다.
-     * 도구를 여닫아 화면이 줄고 늘 때 쓴다.
+     * 도구를 여닫거나 창이 바뀔 때 쓴다. 가리는 폭과 높이도 함께 받아, 보이던 가운데는 옛 자리와 옛 가림으로
+     * 구한다. 자리가 그대로면 가림만 바꾼다.
      */
     public void setLayout(float viewportWidth, float viewportHeight,
-                          float left, float top, float width, float height) {
+                          float left, float top, float width, float height,
+                          float bottomInset, float leftInset) {
         boolean keep = isZoomed() && contentWidth > 0f && contentHeight > 0f
                 && this.viewportWidth > 0f && this.viewportHeight > 0f;
         float centerX = keep ? toContentX(this.viewportWidth / 2f) / contentWidth : 0f;
@@ -53,14 +58,20 @@ public final class ViewportTransform {
         boolean changed = viewportWidth != this.viewportWidth || viewportHeight != this.viewportHeight
                 || left != this.left || top != this.top || width != contentWidth || height != contentHeight;
         if (!changed) {
+            setBottomInset(bottomInset);
+            setLeftInset(leftInset);
             return;
         }
+        this.bottomInset = Math.max(0f, bottomInset);
+        this.leftInset = Math.max(0f, leftInset);
         this.viewportWidth = viewportWidth;
         this.viewportHeight = viewportHeight;
         this.left = left;
         this.top = top;
         contentWidth = width;
         contentHeight = height;
+        // 넓어진 자리에서는 최대 배율이 줄 수 있다.
+        scale = Math.min(scale, getMaxScale());
         if (keep) {
             centerOn(centerX, centerY);
         } else {
@@ -70,7 +81,7 @@ public final class ViewportTransform {
 
     /** 배율을 정하고, 콘텐츠의 한 점(0~1 비율)을 보이는 영역의 가운데에 놓는다. */
     public void restore(float newScale, float centerX, float centerY) {
-        scale = clamp(newScale, MIN_SCALE, MAX_SCALE);
+        scale = clamp(newScale, MIN_SCALE, getMaxScale());
         centerOn(centerX, centerY);
     }
 
@@ -107,6 +118,18 @@ public final class ViewportTransform {
         return scale;
     }
 
+    /**
+     * 콘텐츠가 이 폭(px)이 될 때까지는 {@link #MAX_SCALE}을 넘어서도 확대하게 한다. 세로로 든 휴대폰에서는
+     * 넓은 PC 화면이 아주 작게 놓여, 6배로도 글자가 작다.
+     */
+    public void setDetailWidth(float width) {
+        detailWidth = width;
+    }
+
+    public float getMaxScale() {
+        return contentWidth > 0f ? Math.max(MAX_SCALE, detailWidth / contentWidth) : MAX_SCALE;
+    }
+
     public float getTranslationX() {
         return translationX;
     }
@@ -135,7 +158,7 @@ public final class ViewportTransform {
         if (!(factor > 0f) || Float.isInfinite(factor)) {
             return;
         }
-        float newScale = clamp(scale * factor, MIN_SCALE, MAX_SCALE);
+        float newScale = clamp(scale * factor, MIN_SCALE, getMaxScale());
         float ratio = newScale / scale;
         translationX = focusX - (focusX - left - translationX) * ratio - left;
         translationY = focusY - (focusY - top - translationY) * ratio - top;
@@ -177,6 +200,13 @@ public final class ViewportTransform {
 
     public float toScreenY(float contentY) {
         return top + translationY + contentY * scale;
+    }
+
+    /** 화면의 한 점이 콘텐츠 밖으로 margin보다 멀리 떨어져 있는가. */
+    public boolean isOutside(float screenX, float screenY, float margin) {
+        return contentWidth > 0f && contentHeight > 0f
+                && (screenX < toScreenX(0f) - margin || screenX > toScreenX(contentWidth) + margin
+                || screenY < toScreenY(0f) - margin || screenY > toScreenY(contentHeight) + margin);
     }
 
     /**

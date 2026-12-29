@@ -34,10 +34,9 @@
     <string name="ff_net_other">other network</string>
     <string name="ff_net_vpn_on">%s, VPN on</string>
     <string name="ff_net_vpn_off">%s, VPN off</string>
-    <string name="ff_size_fit">Screen made for this device (%1$d×%2$d)</string>
+    <string name="ff_size_reduced">PC monitor, up to %1$d×%2$d on this device</string>
     <string name="ff_size_fixed">Screen size set to %1$d×%2$d</string>
-    <string name="ff_size_monitor">Same size as the monitor (3840×2160)</string>
-    <string name="ff_size_large">Larger text (1920×1080)</string>
+    <string name="ff_size_monitor">Same as the PC monitor, up to %1$d×%2$d</string>
     <string name="ff_last_screen">Last screen, %s</string>
     <string name="ff_foldtip">Keep using when folded</string>
     <string name="ff_foldtip_detail">Turn it on once in the phone settings</string>
@@ -70,9 +69,9 @@
     <string name="ff_nettest">Connection check</string>
     <string name="ff_nettest_wait">Checking whether this network blocks the needed ports. This takes a few seconds.</string>
     <string name="ff_quit">End the open session</string>
-    <string name="ff_quit_detail">Closes the screen left open on the PC</string>
+    <string name="ff_quit_detail">Closes the connection left open on the PC</string>
     <string name="ff_quit_ask">End the open session?</string>
-    <string name="ff_quit_text">The screen made on the PC goes away. If a game is open, anything not saved may be lost.</string>
+    <string name="ff_quit_text">The PC stops sending its screen. If a game is open, anything not saved may be lost.</string>
     <string name="ff_switch">Quit the current app and open this</string>
     <string name="ff_switch_ask">Quit the current app and open this?</string>
     <string name="ff_switch_text">Another app is still open on the PC. Anything not saved in it may be lost.</string>
@@ -120,7 +119,7 @@
     <string name="ff_connecting">Opening the desktop</string>
     <string name="ff_connecting_app">Opening %s</string>
     <string name="ff_connecting_screen">Opening the PC screen</string>
-    <string name="ff_step_screen">Ask the PC for a new screen</string>
+    <string name="ff_step_screen">Ask the PC for its screen</string>
     <string name="ff_step_video">Connect video</string>
     <string name="ff_step_first">Receive the first picture</string>
     <string name="ff_step_done">Done</string>
@@ -128,7 +127,7 @@
     <string name="ff_step_soon">Starts in 1 second</string>
     <string name="ff_step_wait">Waiting</string>
     <string name="ff_connect_nothing_sent">Nothing has been sent to the PC yet.</string>
-    <string name="ff_connect_cancel_closes">Cancelling also closes the PC screen being made.</string>
+    <string name="ff_connect_cancel_closes">Cancelling also closes the connection requested on the PC.</string>
     <string name="ff_known">What is confirmed</string>
     <string name="ff_todo">What to do</string>
     <string name="ff_unsent">Text that was not sent</string>
@@ -194,7 +193,7 @@
     <string name="ff_unpaired_2">Get new digits with the plus button below.</string>
     <string name="ff_pair_again">Register again</string>
     <string name="ff_nostart_label">Screen did not open</string>
-    <string name="ff_nostart_title">The PC could not open a new screen</string>
+    <string name="ff_nostart_title">The PC could not send its screen</string>
     <string name="ff_nostart_known">The PC answered, but sending the screen did not start.</string>
     <string name="ff_nostart_unknown">This alone does not show what went wrong inside the PC.</string>
     <string name="ff_nostart_1">If another device is connected to this PC, disconnect it.</string>
@@ -203,14 +202,8 @@
     <string name="ff_unsure_known">The request to the PC for a screen was not completed.</string>
     <string name="ff_unsure_unknown">This app cannot tell whether the PC answered or the network was cut off.</string>
     <string name="ff_set_resolution">@string/title_resolution_list</string>
-    <string name="ff_set_resolution_detail">@string/summary_resolution_list</string>
-    <string name="ff_set_fold_size">PC size on the unfolded screen</string>
-    <string name="ff_set_fold_size_detail">Same width and height as the monitor</string>
-    <string name="ff_set_fold_size_unused">Used only while Screen size is set to fit the screen</string>
-    <string name="ff_resolution_fit">Fit to screen</string>
-    <string name="ff_set_fold_size_large">Text and windows look twice as large</string>
-    <string name="ff_fold_monitor">Same as monitor</string>
-    <string name="ff_fold_large">Larger text</string>
+    <string name="ff_set_resolution_detail">Same as the PC monitor is the sharpest</string>
+    <string name="ff_resolution_monitor">Same as the PC monitor</string>
     <string name="ff_set_quality">Picture quality</string>
     <string name="ff_set_quality_detail">Higher uses more data</string>
     <string name="ff_quality_auto">Auto</string>
@@ -264,7 +257,7 @@
     <string name="ff_set_auto_connect">Connect when the app opens</string>
     <string name="ff_set_auto_connect_detail">Connects to the PC you used last. Not after you disconnect.</string>
     <string name="ff_set_bitrate">@string/title_seekbar_bitrate</string>
-    <string name="ff_set_bitrate_auto">Set by Picture quality while the screen size is fit to screen</string>
+    <string name="ff_set_bitrate_auto">Set by Picture quality while the screen size is the same as the PC monitor</string>
     <string name="ff_set_pacing">@string/title_frame_pacing</string>
     <string name="ff_set_stretch">@string/title_checkbox_stretch_video</string>
     <string name="ff_set_codec">@string/title_video_format</string>

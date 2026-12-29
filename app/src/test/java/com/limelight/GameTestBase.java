@@ -1,5 +1,6 @@
 package com.limelight;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertTrue;
@@ -8,6 +9,7 @@ import android.app.Activity;
 import android.app.Application;
 import android.content.ComponentName;
 import android.content.Context;
+import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Insets;
 import android.graphics.SurfaceTexture;
@@ -15,6 +17,7 @@ import android.hardware.display.DisplayManager;
 import android.os.Binder;
 import android.os.Handler;
 import android.os.SystemClock;
+import android.util.DisplayMetrics;
 import android.view.Display;
 import android.view.InputDevice;
 import android.view.KeyEvent;
@@ -74,6 +77,8 @@ public abstract class GameTestBase {
     public static class FakeBridge {
         static final List<String> log = new ArrayList<>();
         static float x, y;
+        /** 펜 이벤트를 모르는 PC면 LI_ERR_UNSUPPORTED. 그때는 마우스로 보낸다. */
+        static int penResult;
 
         @Implementation
         protected static void __staticInitializer__() { }
@@ -104,7 +109,7 @@ public abstract class GameTestBase {
         protected static int sendPenEvent(byte type, byte tool, byte buttons, float x, float y, float pressure,
                                           float major, float minor, short rotation, byte tilt) {
             log.add("pen" + type);
-            return 0;
+            return penResult;
         }
 
         @Implementation
@@ -170,6 +175,7 @@ public abstract class GameTestBase {
     @Before
     public void resetFakes() {
         FakeBridge.log.clear();
+        FakeBridge.penResult = 0;
         FakeCopy.result = PixelCopy.SUCCESS;
         FakeSurfaceView.callbacks.clear();
         FakeSurfaceView.holder = null;
@@ -239,9 +245,6 @@ public abstract class GameTestBase {
     /** 연결만 된 상태. 이어받은 것이 있으면 첫 장면은 {@link FakeCopy#result}에 따라 온다. */
     void connectWithoutFrame() throws Exception {
         PreferenceConfiguration config = get("prefConfig");
-        config.autoResolution = false;
-        config.width = 1200;
-        config.height = 1200 * Math.max(1, frame.getHeight()) / Math.max(1, frame.getWidth());
         set(game, "conn", new NvConnection(RuntimeEnvironment.getApplication(),
                 new ComputerDetails.AddressTuple("127.0.0.1", 1), 0, "test",
                 new StreamConfiguration.Builder().build(), null, null));
@@ -273,6 +276,24 @@ public abstract class GameTestBase {
         FakeBridge.log.clear();
     }
 
+    /** 창 크기만 바뀐다. 액티비티는 그대로다. */
+    void resize(String qualifiers) throws Exception {
+        RuntimeEnvironment.setQualifiers(qualifiers);
+        Configuration config = new Configuration(RuntimeEnvironment.getApplication().getResources().getConfiguration());
+        DisplayMetrics metrics = RuntimeEnvironment.getApplication().getResources().getDisplayMetrics();
+        game.getResources().updateConfiguration(config, metrics);
+        View root = game.getWindow().getDecorView();
+        game.onConfigurationChanged(config);
+        root.dispatchConfigurationChanged(config);
+        // 시험 환경의 창은 처음 크기에 머무르므로 내용의 크기를 직접 준다.
+        for (View view = (View) frame.getParent(); view != root; view = (View) view.getParent()) {
+            view.getLayoutParams().width = metrics.widthPixels;
+            view.getLayoutParams().height = metrics.heightPixels;
+            view.requestLayout();
+        }
+        idle(100);
+    }
+
     static void settle() {
         ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS);
     }
@@ -291,6 +312,41 @@ public abstract class GameTestBase {
                 .setInsets(WindowInsets.Type.displayCutout(), Insets.of(left, top, 0, 0))
                 .setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, keyboard)).build());
         settle();
+    }
+
+    /**
+     * 시스템이 알려 주는 키보드 상태. 창 전체의 값을 먼저 바꾸고 도구에 전한다. 화면 배치는 기다리지 않는다.
+     */
+    void keyboard(int height) {
+        WindowInsets insets = new WindowInsets.Builder()
+                .setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, height))
+                .setVisible(WindowInsets.Type.ime(), height > 0).build();
+        ReflectionHelpers.setField(ReflectionHelpers.callInstanceMethod(View.class, video, "getViewRootImpl"),
+                "mLastWindowInsets", insets);
+        assertEquals(height > 0, video.getRootWindowInsets().isVisible(WindowInsets.Type.ime()));
+        toolbar.dispatchApplyWindowInsets(insets);
+    }
+
+    void grab() throws Exception {
+        Method grab = Game.class.getDeclaredMethod("setInputGrabState", boolean.class);
+        grab.setAccessible(true);
+        grab.invoke(game, true);
+    }
+
+    /** 손가락이 아닌 것. 실제로 오는 두 길 가운데 하나로 넣는다. 좌표는 창 기준이다. */
+    void point(int action, int source, int tool, int buttons, float x, float y) {
+        MotionEvent event = event(action, 0, source, buttons, tool, new int[]{0}, x, y);
+        if (action == MotionEvent.ACTION_BUTTON_PRESS || action == MotionEvent.ACTION_BUTTON_RELEASE) {
+            game.dispatchGenericMotionEvent(event);
+        }
+        else {
+            game.dispatchTouchEvent(event);
+        }
+        event.recycle();
+    }
+
+    void mouse(int action, int buttons, float x, float y) {
+        point(action, InputDevice.SOURCE_MOUSE, MotionEvent.TOOL_TYPE_MOUSE, buttons, x, y);
     }
 
     void touch(int action, float x, float y) {

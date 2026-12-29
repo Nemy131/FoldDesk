@@ -3,7 +3,6 @@ package com.limelight.folddesk.front;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.graphics.Rect;
 import android.opengl.GLSurfaceView;
 import android.os.Build;
 import android.os.Bundle;
@@ -20,6 +19,7 @@ import com.limelight.PcView;
 import com.limelight.R;
 import com.limelight.binding.PlatformBinding;
 import com.limelight.binding.crypto.AndroidCryptoProvider;
+import com.limelight.binding.video.MediaCodecHelper;
 import com.limelight.computers.ComputerManagerService.ComputerManagerBinder;
 import com.limelight.folddesk.StreamSizing;
 import com.limelight.folddesk.ui.FdUi;
@@ -102,6 +102,9 @@ public class HomeActivity extends FrontActivity {
     private final Map<String, ComputerDetails> computers = new LinkedHashMap<>();
     private ManagerLink link;
     private ShortcutHelper shortcutHelper;
+    /** 디코더가 받는 폭. 아직 읽지 않았으면 -1. */
+    /** 모든 형식, H.264만. -1은 아직 묻지 않은 것 */
+    private final int[] decoderWidths = {-1, -1};
     private boolean ready, polling, foreground, listLoaded, firstRunShown, autoConnect;
     private volatile boolean freezeUpdates;
     private Pending pending;
@@ -813,12 +816,14 @@ public class HomeActivity extends FrontActivity {
         if (!config.autoResolution) {
             return getString(R.string.ff_size_fixed, config.width, config.height);
         }
-        if (DeviceShape.device(this) == DeviceShape.FOLD) {
-            boolean large = "large".equals(FrontPrefs.main(this).getString(FrontPrefs.FOLD_SIZE, "monitor"));
-            return getString(large ? R.string.ff_size_large : R.string.ff_size_monitor);
+        boolean h264Only = config.videoFormat == PreferenceConfiguration.FormatOption.FORCE_H264;
+        int asked = h264Only ? 1 : 0;
+        if (decoderWidths[asked] < 0) {
+            MediaCodecHelper.initialize(this, GlPreferences.readPreferences(this).glRenderer);
+            decoderWidths[asked] = StreamSizing.decoderWidth(h264Only);
         }
-        Rect window = getWindowManager().getCurrentWindowMetrics().getBounds();
-        int[] fit = StreamSizing.choose(window.width(), window.height());
-        return getString(R.string.ff_size_fit, fit[0], fit[1]);
+        int[] size = StreamSizing.monitor(decoderWidths[asked]);
+        return getString(size[0] == StreamSizing.MONITOR_WIDTH ? R.string.ff_size_monitor : R.string.ff_size_reduced,
+                size[0], size[1]);
     }
 }
