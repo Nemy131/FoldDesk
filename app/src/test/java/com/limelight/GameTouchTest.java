@@ -85,6 +85,26 @@ public class GameTouchTest extends GameTestBase {
     }
 
     @Test
+    public void handleTappedWhileASlotIsHeld() throws Exception {
+        for (ToolLayout.Key key : new ToolLayout.Key[] {ToolLayout.Key.RIGHT, ToolLayout.Key.DEL, ToolLayout.Key.UNDO}) {
+            openCover();
+            float[] slot = center(key);
+            float[] handle = center(ToolLayout.Key.HANDLE);
+            fingers(DOWN, 0, ONE, slot);
+            fingers(SECOND_DOWN, 1, TWO, slot[0], slot[1], handle[0], handle[1]);
+            fingers(SECOND_UP, 1, TWO, slot[0], slot[1], handle[0], handle[1]);
+            settle();
+            assertFalse(key + ": 닫힘", toolbar.isOpen());
+            int sent = FakeBridge.log.size();
+            settle();
+            assertEquals(key + ": 되풀이가 멈춤", sent, FakeBridge.log.size());
+            fingers(UP, 0, ONE, slot);
+            settle();
+            nothingIsStuck();
+        }
+    }
+
+    @Test
     public void padDragWithCtrlWhileTheKeyboardOpens() throws Exception {
         openFold();
         toolbar.restoreModifiers(Arrays.asList(StreamToolbar.Modifier.CTRL));

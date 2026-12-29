@@ -182,7 +182,8 @@ final class HandleView extends View {
             dragging = false;
             listener.onDragEnd(canceled);
         } else if (tap) {
-            performClick();
+            // 터치를 나눠 주는 도중에 도구를 닫으면, 다른 손가락이 누르고 있던 칸이 사라져 ViewGroup이 죽는다
+            post(this::performClick);
         }
     }
 
