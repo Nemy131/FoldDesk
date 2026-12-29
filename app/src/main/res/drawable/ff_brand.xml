@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <corners android:radius="@dimen/fd_radius_slot" />
+    <gradient android:angle="315" android:startColor="@color/fd_primary_start" android:endColor="@color/fd_primary_end" />
+</shape>

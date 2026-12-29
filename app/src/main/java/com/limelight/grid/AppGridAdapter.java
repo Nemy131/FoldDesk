@@ -180,5 +180,12 @@ public class AppGridAdapter extends GenericGridAdapter<AppView.AppObject> {
         else {
             parentView.setAlpha(1.0f);
         }
+
+        // 그림이 있어도 이름을 늘 함께 보여 준다
+        TextView name = parentView.findViewById(R.id.ff_app_name);
+        name.setText(obj.app.getAppName());
+        parentView.setContentDescription(obj.app.getAppName()
+                + (obj.isRunning ? ", " + context.getString(R.string.ff_app_running) : "")
+                + (obj.isHidden ? ", " + context.getString(R.string.ff_app_hidden) : ""));
     }
 }

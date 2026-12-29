@@ -4,6 +4,9 @@ package com.limelight;
 import com.limelight.folddesk.GestureController;
 import com.limelight.folddesk.RemoteInputConnection;
 import com.limelight.folddesk.StreamSizing;
+import com.limelight.folddesk.front.ConnectingScreen;
+import com.limelight.folddesk.front.GameFailure;
+import com.limelight.folddesk.front.LastScreen;
 import com.limelight.folddesk.StreamToolbar;
 import com.limelight.folddesk.TextFieldProbe;
 import com.limelight.folddesk.ViewportTransform;
@@ -43,7 +46,6 @@ import com.limelight.ui.StreamView;
 import com.limelight.utils.Dialog;
 import com.limelight.utils.ServerHelper;
 import com.limelight.utils.ShortcutHelper;
-import com.limelight.utils.SpinnerDialog;
 import com.limelight.utils.UiHelper;
 
 import android.annotation.SuppressLint;
@@ -148,7 +150,9 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     private SharedPreferences tombstonePrefs;
 
     private NvConnection conn;
-    private SpinnerDialog spinner;
+    private ConnectingScreen spinner;
+    // What NvConnection told the user while connecting. Shown on the failure screen.
+    private String connectMessage;
     private boolean displayedFailureDialog = false;
     private boolean connecting = false;
     private boolean connected = false;
@@ -244,8 +248,10 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         setContentView(R.layout.activity_game);
 
         // Start the spinner
-        spinner = SpinnerDialog.displayDialog(this, getResources().getString(R.string.conn_establishing_title),
-                getResources().getString(R.string.conn_establishing_msg), true);
+        if (isFirstConnection()) {
+            spinner = ConnectingScreen.show(this, getIntent().getStringExtra(EXTRA_PC_NAME),
+                    getIntent().getStringExtra(EXTRA_PC_UUID));
+        }
 
         // Read the stream preferences
         prefConfig = PreferenceConfiguration.readPreferences(this);
@@ -1153,7 +1159,10 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     protected void onStop() {
         super.onStop();
 
-        SpinnerDialog.closeDialogs(this);
+        if (spinner != null) {
+            spinner.dismiss();
+            spinner = null;
+        }
         Dialog.closeDialogs();
 
         if (virtualController != null) {
@@ -2747,7 +2756,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             @Override
             public void run() {
                 if (spinner != null) {
-                    spinner.setMessage(getResources().getString(R.string.conn_starting) + " " + stage);
+                    spinner.stage(stage);
                 }
             }
         });
@@ -2755,6 +2764,25 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
     @Override
     public void stageComplete(String stage) {
+    }
+
+    @Override
+    public void finish() {
+        if (connected) {
+            LastScreen.capture(streamView, getIntent().getStringExtra(EXTRA_PC_UUID));
+        }
+        super.finish();
+    }
+
+    // False if the previous Game handed something over from onRetainNonConfigurationInstance().
+    // Then the previous picture stays visible and nothing may cover it or take the focus.
+    private boolean isFirstConnection() {
+        return getLastNonConfigurationInstance() == null;
+    }
+
+    // Text that was typed while reconnecting and never reached the PC, or null
+    private String getUnsentText() {
+        return null;
     }
 
     private void stopConnection() {
@@ -2808,21 +2836,10 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
                     // If video initialization failed and the surface is still valid, display extra information for the user
                     if (stage.contains("video") && streamView.getHolder().getSurface().isValid()) {
-                        Toast.makeText(Game.this, getResources().getText(R.string.video_decoder_init_failed), Toast.LENGTH_LONG).show();
+                        connectMessage = getResources().getString(R.string.video_decoder_init_failed);
                     }
 
-                    String dialogText = getResources().getString(R.string.conn_error_msg) + " " + stage +" (error "+errorCode+")";
-
-                    if (portFlags != 0) {
-                        dialogText += "\n\n" + getResources().getString(R.string.check_ports_msg) + "\n" +
-                                MoonBridge.stringifyPortFlags(portFlags, "\n");
-                    }
-
-                    if (portTestResult != MoonBridge.ML_TEST_RESULT_INCONCLUSIVE && portTestResult != 0)  {
-                        dialogText += "\n\n" + getResources().getString(R.string.nettest_text_blocked);
-                    }
-
-                    Dialog.displayDialog(Game.this, getResources().getString(R.string.conn_error_title), dialogText, true);
+                    GameFailure.start(Game.this, stage, portFlags, errorCode, portTestResult, connectMessage, getUnsentText());
                 }
             }
         });
@@ -2850,60 +2867,11 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                 if (!displayedFailureDialog) {
                     displayedFailureDialog = true;
                     LimeLog.severe("Connection terminated: " + errorCode);
+                    boolean wasConnected = connected;
                     stopConnection();
 
-                    // Display the error dialog if it was an unexpected termination.
-                    // Otherwise, just finish the activity immediately.
-                    if (errorCode != MoonBridge.ML_ERROR_GRACEFUL_TERMINATION) {
-                        String message;
-
-                        if (portTestResult != MoonBridge.ML_TEST_RESULT_INCONCLUSIVE && portTestResult != 0) {
-                            // If we got a blocked result, that supersedes any other error message
-                            message = getResources().getString(R.string.nettest_text_blocked);
-                        }
-                        else {
-                            switch (errorCode) {
-                                case MoonBridge.ML_ERROR_NO_VIDEO_TRAFFIC:
-                                    message = getResources().getString(R.string.no_video_received_error);
-                                    break;
-
-                                case MoonBridge.ML_ERROR_NO_VIDEO_FRAME:
-                                    message = getResources().getString(R.string.no_frame_received_error);
-                                    break;
-
-                                case MoonBridge.ML_ERROR_UNEXPECTED_EARLY_TERMINATION:
-                                case MoonBridge.ML_ERROR_PROTECTED_CONTENT:
-                                    message = getResources().getString(R.string.early_termination_error);
-                                    break;
-
-                                case MoonBridge.ML_ERROR_FRAME_CONVERSION:
-                                    message = getResources().getString(R.string.frame_conversion_error);
-                                    break;
-
-                                default:
-                                    String errorCodeString;
-                                    // We'll assume large errors are hex values
-                                    if (Math.abs(errorCode) > 1000) {
-                                        errorCodeString = Integer.toHexString(errorCode);
-                                    }
-                                    else {
-                                        errorCodeString = Integer.toString(errorCode);
-                                    }
-                                    message = getResources().getString(R.string.conn_terminated_msg) + "\n\n" +
-                                            getResources().getString(R.string.error_code_prefix) + " " + errorCodeString;
-                                    break;
-                            }
-                        }
-
-                        if (portFlags != 0) {
-                            message += "\n\n" + getResources().getString(R.string.check_ports_msg) + "\n" +
-                                    MoonBridge.stringifyPortFlags(portFlags, "\n");
-                        }
-
-                        Dialog.displayDialog(Game.this, getResources().getString(R.string.conn_terminated_title),
-                                message, true);
-                    }
-                    else {
+                    // Explain unexpected terminations. Otherwise, just finish the activity immediately.
+                    if (!GameFailure.terminated(Game.this, errorCode, wasConnected, portFlags, portTestResult, getUnsentText())) {
                         finish();
                     }
                 }
@@ -3014,6 +2982,11 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
+                if (connecting) {
+                    // stageFailed() follows and shows this together with the rest
+                    connectMessage = message;
+                    return;
+                }
                 Toast.makeText(Game.this, message, Toast.LENGTH_LONG).show();
             }
         });
@@ -3067,7 +3040,18 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             throw new IllegalStateException("Surface changed before creation!");
         }
 
-        if (!attemptedConnection) {
+        if (spinner != null) {
+            // Nothing is sent to the PC for the first second, so it can simply be cancelled
+            spinner.startAfterGrace(() -> startConnection(holder));
+        }
+        else {
+            startConnection(holder);
+        }
+    }
+
+    private void startConnection(SurfaceHolder holder) {
+        // If the surface is gone, surfaceChanged() will bring us back here when there's a new one
+        if (!attemptedConnection && !displayedFailureDialog && !isFinishing() && holder.getSurface().isValid()) {
             attemptedConnection = true;
 
             // Update GameManager state to indicate we're "loading" while connecting

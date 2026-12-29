@@ -1,0 +1,89 @@
+package com.limelight.folddesk.front;
+
+import com.limelight.nvstream.http.PairingManager.PairState;
+import com.limelight.nvstream.jni.MoonBridge;
+
+/** 실패를 안내 화면의 종류와 짝짓는다. 구분할 수 없는 것은 구분하지 않는다. 화면 없이 시험한다. */
+public final class Failure {
+    private Failure() { }
+
+    public enum Kind {
+        /** PC가 응답하지 않음 */
+        OFFLINE,
+        /** 숫자를 넣기 전에 등록이 거절됨 */
+        PAIR_REJECTED,
+        /** 등록 숫자가 다름 */
+        PAIR_WRONG_PIN,
+        /** 다른 기기나 앱의 등록이 진행 중 */
+        PAIR_BUSY,
+        /** 등록이 끝나지 않았고 까닭을 모름 */
+        PAIR_FAILED,
+        /** 쓰는 중에 끊김 */
+        DROPPED,
+        /** PC가 이 기기를 등록된 기기로 받아들이지 않음 */
+        UNPAIRED,
+        /** PC는 응답했지만 화면을 열지 못함 */
+        NO_START
+    }
+
+    /** 등록이 끝난 결과. PAIRED면 null, 모르는 값은 PAIR_FAILED. */
+    public static Kind ofPairing(PairState state) {
+        if (state == null) {
+            return Kind.PAIR_FAILED;
+        }
+        switch (state) {
+            case PAIRED: return null;
+            case PIN_WRONG: return Kind.PAIR_WRONG_PIN;
+            case REJECTED_IMMEDIATELY: return Kind.PAIR_REJECTED;
+            case ALREADY_IN_PROGRESS: return Kind.PAIR_BUSY;
+            default: return Kind.PAIR_FAILED;
+        }
+    }
+
+    /**
+     * 연결을 시작하다 실패했을 때 (Game.stageFailed).
+     * NvConnection은 PC에 요청하다 난 통신 오류만 TCP 47984와 47989를 함께 적고 번호를 0으로 준다.
+     */
+    public static Kind ofStage(int portFlags, int errorCode, String message) {
+        if (message != null && message.startsWith("Device not paired")) {
+            return Kind.UNPAIRED;
+        }
+        int request = MoonBridge.ML_PORT_FLAG_TCP_47984 | MoonBridge.ML_PORT_FLAG_TCP_47989;
+        if (portFlags == request && errorCode == 0 && isUnreachable(message)) {
+            return Kind.OFFLINE;
+        }
+        return Kind.NO_START;
+    }
+
+    /** 주소로 가지 못했거나 답이 없었다는 뜻이 분명한 문장만 고른다. 인증서 오류 같은 것은 PC가 답한 것이다. */
+    static boolean isUnreachable(String message) {
+        if (message == null) {
+            return false;
+        }
+        String m = message.toLowerCase(java.util.Locale.ROOT);
+        return m.contains("failed to connect") || m.contains("timeout") || m.contains("timed out")
+                || m.contains("unable to resolve host") || m.contains("unreachable")
+                || m.contains("refused") || m.contains("no route to host");
+    }
+
+    /** 연결이 끝났을 때 (Game.connectionTerminated). 정상 종료는 null. */
+    public static Kind ofTermination(int errorCode, boolean wasConnected) {
+        switch (errorCode) {
+            case MoonBridge.ML_ERROR_GRACEFUL_TERMINATION:
+                return null;
+            case MoonBridge.ML_ERROR_NO_VIDEO_TRAFFIC:
+            case MoonBridge.ML_ERROR_NO_VIDEO_FRAME:
+            case MoonBridge.ML_ERROR_UNEXPECTED_EARLY_TERMINATION:
+            case MoonBridge.ML_ERROR_PROTECTED_CONTENT:
+            case MoonBridge.ML_ERROR_FRAME_CONVERSION:
+                return Kind.NO_START;
+            default:
+                return wasConnected ? Kind.DROPPED : Kind.NO_START;
+        }
+    }
+
+    /** 오류 번호를 적는 방식. 큰 값은 16진수로 본다 (전부터 쓰던 규칙). */
+    public static String codeText(int errorCode) {
+        return Math.abs(errorCode) > 1000 ? Integer.toHexString(errorCode) : Integer.toString(errorCode);
+    }
+}

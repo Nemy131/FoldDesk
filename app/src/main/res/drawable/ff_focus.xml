@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 키보드나 리모컨으로 고른 자리 -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_focused="true">
+        <shape>
+            <corners android:radius="@dimen/fd_radius_button" />
+            <stroke android:width="3dp" android:color="@color/fd_accent" />
+        </shape>
+    </item>
+</selector>
