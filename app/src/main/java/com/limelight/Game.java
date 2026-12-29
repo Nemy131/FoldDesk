@@ -156,12 +156,15 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     private boolean ensureVisiblePending;
     // What covers the bottom and the left of the video frame. The viewport learns it together with the new layout.
     private int frameBottomInset, frameLeftInset;
+    private boolean frameKeyboardShown;
     private boolean stretchVideo;
     // What we took over from the activity that had the previous stream
     private StreamState restoredState;
     private PreviousPicture previousPicture;
     private boolean zoomRestorePending;
-    private boolean keyboardRestorePending;
+    // When we were asked to open the keyboard again (elapsedRealtime), or 0. Long.MAX_VALUE while the user waits
+    // for the new connection, however long that takes.
+    private long keyboardRestoreTime;
     // What the insets last said about the keyboard. When the window changes, they may already be the new ones.
     private boolean keyboardShown;
     // The user closed it, but the insets don't know yet
@@ -1286,6 +1289,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     @Override
     protected void onStop() {
         super.onStop();
+        limitKeyboardRestore();
 
         if (spinner != null) {
             spinner.dismiss();
@@ -1463,8 +1467,8 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         savedState.shown = !isFirstConnection();
         savedState.startedAt = SystemClock.elapsedRealtime();
         savedState.modifiers = toolbar.getActiveModifiers();
-        savedState.keyboard = isKeyboardVisible() || keyboardRestorePending ||
-                (keyboardSeenTime != 0 && SystemClock.uptimeMillis() - keyboardSeenTime < KEYBOARD_RESTORE_MS);
+        savedState.keyboard = isKeyboardVisible() || isKeyboardRestorePending() ||
+                (keyboardSeenTime != 0 && SystemClock.elapsedRealtime() - keyboardSeenTime < KEYBOARD_RESTORE_MS);
 
         displayedFailureDialog = true;
         stopConnection();
@@ -1514,7 +1518,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         savedState.centerX = viewport.toContentX(streamFrame.getWidth() / 2f) / width;
         savedState.centerY = viewport.toContentY((streamFrame.getHeight() - viewport.getBottomInset()) / 2f) / height;
         if (isKeyboardVisible()) {
-            keyboardSeenTime = SystemClock.uptimeMillis();
+            keyboardSeenTime = SystemClock.elapsedRealtime();
         }
     }
 
@@ -1568,7 +1572,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         toolbar.restoreModifiers(restoredState.modifiers);
         zoomRestorePending = restoredState.zoom > 1f;
         focusRestorePending = restoredState.hasFocus;
-        keyboardRestorePending = restoredState.keyboard;
+        keyboardRestoreTime = restoredState.keyboard ? Long.MAX_VALUE : 0;
         if (restoredState.picture != null) {
             previousPicture = new PreviousPicture(this, restoredState);
             streamFrame.addView(previousPicture, new FrameLayout.LayoutParams(
@@ -1578,9 +1582,25 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
     // The keyboard can only open once nothing else covers our window
     private void restoreKeyboard() {
-        if (keyboardRestorePending && hasWindowFocus()) {
-            keyboardRestorePending = false;
-            uiHandler.post(this::showKeyboard);
+        if (keyboardRestoreTime != 0 && hasWindowFocus()) {
+            boolean pending = isKeyboardRestorePending();
+            keyboardRestoreTime = 0;
+            if (pending) {
+                uiHandler.post(this::showKeyboard);
+            }
+        }
+    }
+
+    // After some time away, the user doesn't expect the keyboard anymore
+    private boolean isKeyboardRestorePending() {
+        return keyboardRestoreTime == Long.MAX_VALUE || (keyboardRestoreTime != 0 &&
+                SystemClock.elapsedRealtime() - keyboardRestoreTime < KEYBOARD_RESTORE_MS);
+    }
+
+    // The user doesn't wait for the connection anymore
+    private void limitKeyboardRestore() {
+        if (keyboardRestoreTime == Long.MAX_VALUE) {
+            keyboardRestoreTime = SystemClock.elapsedRealtime();
         }
     }
 
@@ -1591,6 +1611,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
     private void onStreamConnected() {
         toolbar.setLink(StreamToolbar.Link.OK);
+        limitKeyboardRestore();
         restoreKeyboard();
         if (!awaitingFirstFrame) {
             onStreamReady();
@@ -1802,21 +1823,24 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         boolean moved = params.width != width || params.height != height ||
                 params.leftMargin != left || params.topMargin != top;
         moved |= placeVideo(frame);
-        // Keep the text field the user just tapped above the keyboard. If the tools are between the two,
-        // nothing covers the frame, but it still got smaller.
-        boolean covered = bottomInset > 0 || (frame != null && toolbar.getToolLayout().keyboardShown);
-        ensureVisiblePending = covered && (ensureVisiblePending || moved ||
+        Rect window = frame == null ? null : new Rect(0, 0, toolbar.getWidth(), toolbar.getHeight());
+        // Keep the text field the user just tapped above the keyboard. On unfolded phones, the keyboard covers
+        // neither the frame nor changes it. If only the video moves, the user may be looking at something else.
+        boolean keyboard = frame != null && toolbar.getToolLayout().keyboardShown;
+        ensureVisiblePending = (bottomInset > 0 || keyboard) && (ensureVisiblePending ||
+                (window != null && !window.equals(windowOfFrame)) || (keyboard && !frameKeyboardShown) ||
                 bottomInset != frameBottomInset || leftInset != frameLeftInset);
         frameBottomInset = bottomInset;
         frameLeftInset = leftInset;
+        frameKeyboardShown = keyboard;
         if (previousPicture != null) {
             Insets safe = toolbar.getSafeInsets();
             previousPicture.setBottomInset(bottomInset);
             previousPicture.setInsets(Math.max(0, safe.left - left), Math.max(0, safe.top - top),
                     frame == null ? safe.right : Math.max(0, safe.right - (toolbar.getWidth() - frame.right)));
         }
-        if (frame != null) {
-            rememberPlacement(new Rect(0, 0, toolbar.getWidth(), toolbar.getHeight()));
+        if (window != null) {
+            rememberPlacement(window);
         }
 
         if (moved) {
@@ -1845,8 +1869,10 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             }
             // Some keyboards close when the window changes, and we may hear of that first
             windowChangedTime = SystemClock.uptimeMillis();
-            keyboardRestorePending |= connected && (keyboardShown || (keyboardClosedTime != 0 &&
-                    windowChangedTime - keyboardClosedTime < KEYBOARD_CLOSED_MS));
+            if (connected && (keyboardShown || (keyboardClosedTime != 0 &&
+                    windowChangedTime - keyboardClosedTime < KEYBOARD_CLOSED_MS))) {
+                keyboardRestoreTime = SystemClock.elapsedRealtime();
+            }
         }
         windowOfFrame = window;
     }
@@ -1862,7 +1888,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         if (keyboardShown) {
             keyboardClosedTime = SystemClock.uptimeMillis();
             if (connected && windowChangedTime != 0 && keyboardClosedTime - windowChangedTime < KEYBOARD_CLOSED_MS) {
-                keyboardRestorePending = true;
+                keyboardRestoreTime = SystemClock.elapsedRealtime();
                 uiHandler.removeCallbacks(windowSettled);
                 uiHandler.postDelayed(windowSettled, RESIZE_SETTLE_MS);
             }
@@ -1875,7 +1901,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         keyboardClosing |= keyboardShown;
         keyboardShown = false;
         keyboardClosedTime = 0;
-        keyboardRestorePending = false;
+        keyboardRestoreTime = 0;
     }
 
     // Both the frame and the video have their final size here

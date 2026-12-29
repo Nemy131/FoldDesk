@@ -23,6 +23,7 @@ import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
+import org.robolectric.shadow.api.Shadow;
 import org.robolectric.shadows.ShadowActivity;
 import org.robolectric.shadows.ShadowSurface;
 import org.robolectric.util.ReflectionHelpers;
@@ -40,6 +41,13 @@ public class GameWindowChangeTest extends GameTestBase {
     @Implements(Activity.class)
     public static class FakeActivity extends ShadowActivity {
         static PictureInPictureParams pip;
+        /** 무언가가 창을 덮고 있다. 시험 환경은 새 액티비티에 늘 초점을 준다. */
+        static boolean covered;
+
+        @Implementation
+        protected boolean hasWindowFocus() {
+            return !covered && Shadow.<Boolean, Activity>directlyOn(realActivity, Activity.class, "hasWindowFocus");
+        }
 
         @Implementation
         protected void setPictureInPictureParams(PictureInPictureParams params) {
@@ -60,6 +68,7 @@ public class GameWindowChangeTest extends GameTestBase {
     @Before
     public void forget() {
         FakeActivity.pip = null;
+        FakeActivity.covered = false;
         FakeSurface.rates.clear();
     }
 
@@ -134,6 +143,65 @@ public class GameWindowChangeTest extends GameTestBase {
         for (float offset : new float[]{0f, 0.05f, -0.05f}) {
             typeZoomedAndChange(FOLD, 316, COVER, 300, offset);
         }
+    }
+
+    /** 펼친 화면에서는 키보드가 떠도 영상 틀과 가림이 그대로다. */
+    @Test
+    public void typingLineIsShownAgainWhenTheKeyboardReturns() throws Exception {
+        for (float zoom : new float[]{3f, 6f}) {
+            for (boolean closedFirst : new boolean[]{true, false}) {
+                start(COVER);
+                float offset = 0.5f / zoom;
+                float line = 0.3f;
+                float y = video.getTop() + video.getHeight() * line;
+                touch(DOWN, video.getWidth() / 2f, y);
+                touch(UP, video.getWidth() / 2f, y);
+                settle();
+                keyboard(px(300));
+                settle();
+                ViewportTransform viewport = get("viewport");
+                viewport.restore(zoom, 0.5f, line - offset);
+                call("applyViewportTransform");
+                assertLineVisible(zoom + "배, 바뀌기 전", line);
+                if (closedFirst) {
+                    keyboard(0);
+                    resize(FOLD);
+                }
+                else {
+                    resize(FOLD);
+                    keyboard(0);
+                }
+                settle();
+                keyboard(px(316));
+                settle();
+                assertLineVisible(zoom + "배, " + (closedFirst ? "키보드 먼저" : "창 먼저"), line);
+            }
+        }
+    }
+
+    @Test
+    public void movingTheToolsKeepsWhatTheUserLooksAt() throws Exception {
+        start(COVER);
+        float x = video.getWidth() / 2f, y = video.getTop() + video.getHeight() * 0.2f;
+        touch(DOWN, x, y);
+        touch(UP, x, y);
+        settle();
+        keyboard(px(300));
+        settle();
+        ViewportTransform viewport = get("viewport");
+        viewport.restore(6f, 0.5f, 0.7f);
+        call("applyViewportTransform");
+        float seen = viewport.toContentY(300) / viewport.getContentHeight();
+        int top = video.getTop();
+        float[] handle = center(ToolLayout.Key.HANDLE);
+        touch(DOWN, handle[0], handle[1]);
+        for (int i = 1; i <= 10; i++) {
+            touch(MOVE, handle[0], handle[1] - i * px(20));
+        }
+        touch(UP, handle[0], handle[1] - px(200));
+        settle();
+        assertTrue("영상을 놓는 자리는 띠를 피해 바뀌었다", top != video.getTop());
+        assertEquals(seen, viewport.toContentY(300) / viewport.getContentHeight(), 0.002f);
     }
 
     // ---- 키보드 ----
@@ -212,6 +280,83 @@ public class GameWindowChangeTest extends GameTestBase {
         resize(FOLD);
         settle();
         assertFalse("한참 전", keyboardAsked());
+    }
+
+    /** 펼친 직후 다른 앱으로 간다. 창은 그대로 보이거나(나눈 화면) 가려진다. */
+    @Test
+    public void keyboardDoesNotOpenLongAfterLeaving() throws Exception {
+        for (boolean hidden : new boolean[]{false, true}) {
+            for (int away : new int[]{3000, 60000}) {
+                String name = (hidden ? "가려짐 " : "보임 ") + away;
+                typing();
+                resize(FOLD);
+                controller.windowFocusChanged(false);
+                keyboard(0);
+                if (hidden) {
+                    controller.pause().stop();
+                }
+                idle(away);
+                assertFalse(name, keyboardAsked());
+                if (hidden) {
+                    returnToTheScreen();
+                    connect();
+                }
+                controller.windowFocusChanged(true);
+                settle();
+                assertEquals(name, away < 10000, keyboardAsked());
+            }
+        }
+    }
+
+    private void returnToTheScreen() throws Exception {
+        Game old = game;
+        controller.restart().start().resume();
+        settle();
+        if (controller.get() == old) {
+            controller.recreate();
+        }
+        attach();
+        controller.windowFocusChanged(false);
+    }
+
+    /** 기다린 시간은 자리를 비운 시간이 아니다. */
+    @Test
+    public void keyboardStillOpensAfterASlowReconnect() throws Exception {
+        typing();
+        resize(FOLD);
+        controller.windowFocusChanged(false);
+        keyboard(0);
+        controller.pause().stop();
+        idle(2000);
+        FakeActivity.covered = true;
+        returnToTheScreen();
+        idle(40000);
+        assertFalse(keyboardAsked());
+        connect();
+        FakeActivity.covered = false;
+        controller.windowFocusChanged(true);
+        settle();
+        assertTrue(keyboardAsked());
+
+        // 접속을 기다리다 나갔으면 그때부터 잰다.
+        for (int away : new int[]{3000, 60000}) {
+            typing();
+            resize(FOLD);
+            controller.windowFocusChanged(false);
+            keyboard(0);
+            controller.pause().stop();
+            FakeActivity.covered = true;
+            returnToTheScreen();
+            idle(40000);
+            controller.pause().stop();
+            idle(away);
+            returnToTheScreen();
+            connect();
+            FakeActivity.covered = false;
+            controller.windowFocusChanged(true);
+            settle();
+            assertEquals("기다리다 나감 " + away, away < 10000, keyboardAsked());
+        }
     }
 
     // ---- 누르고 있던 중 ----
