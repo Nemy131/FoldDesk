@@ -1018,4 +1018,54 @@ public class GestureControllerTest {
         assertEquals(120, g.getLastContentX(), EPS);
         assertEquals(340, g.getLastContentY(), EPS);
     }
+
+    // ---- 영상과 떨어진 트랙패드 ----
+
+    @Test
+    public void detachedPadAlwaysScrollsWithTwoFingers() {
+        g.setDetachedPad();
+        t.zoomBy(3f, 500, 1000);
+        float x = t.getTranslationX();
+        float y = t.getTranslationY();
+        down(1, 100, 100);
+        down(2, 200, 100);
+        advance(16);
+        move(100, 200, 200, 200);
+        assertLog("scroll");
+        assertEquals(92f, out.scrollY, EPS);
+        assertEquals(x, t.getTranslationX(), EPS);
+        assertEquals(y, t.getTranslationY(), EPS);
+    }
+
+    @Test
+    public void detachedPadZoomsAroundTheCursor() {
+        g.setDetachedPad();
+        g.setLastContent(250, 700);
+        down(1, 100, 100);
+        down(2, 200, 100);
+        advance(16);
+        move(50, 100, 250, 100);
+        assertTrue(t.isZoomed());
+        assertEquals(250, t.toScreenX(250), 0.5f);
+        assertEquals(700, t.toScreenY(700), 0.5f);
+    }
+
+    @Test
+    public void detachedPadMovesAndClicksAtTheSharedCursor() {
+        g.setDetachedPad();
+        g.setLastContent(300, 400);
+        tap(20, 20);
+        advance(1000);
+        assertLog("move 300,400", "down", "up");
+    }
+
+    @Test
+    public void rememberedPositionFollowsTheResizedVideo() {
+        tap(400, 1000);
+        advance(1000);
+        t.setLayout(500, 1000, 0, 0, 500, 1000);
+        g.contentResized(0.5f, 0.5f);
+        assertEquals(200, g.getLastContentX(), EPS);
+        assertEquals(500, g.getLastContentY(), EPS);
+    }
 }

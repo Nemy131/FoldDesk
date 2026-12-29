@@ -2,14 +2,18 @@ package com.limelight;
 
 
 import com.limelight.folddesk.GestureController;
+import com.limelight.folddesk.HeldInput;
+import com.limelight.folddesk.PreviousPicture;
 import com.limelight.folddesk.RemoteInputConnection;
 import com.limelight.folddesk.StreamSizing;
+import com.limelight.folddesk.StreamState;
 import com.limelight.folddesk.StreamToolbar;
 import com.limelight.folddesk.TextFieldProbe;
 import com.limelight.folddesk.ViewportTransform;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.preference.PreferenceManager;
+import android.text.TextUtils;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.inputmethod.EditorInfo;
@@ -60,6 +64,7 @@ import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.graphics.Bitmap;
 import android.graphics.Point;
 import android.graphics.Rect;
 import android.hardware.input.InputManager;
@@ -72,10 +77,12 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.util.Rational;
 import android.view.Display;
+import android.view.Gravity;
 import android.view.InputDevice;
 import android.view.KeyCharacterMap;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
+import android.view.PixelCopy;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.View;
@@ -113,6 +120,14 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
     private static final int RESIZE_SETTLE_MS = 600;
     private static final int QUALITY_SETTLE_MS = 1500;
+    // Don't cut the stream in the middle of typing or dragging just because the window changed
+    private static final int RESIZE_IDLE_MS = 1200;
+    private static final int PICTURE_TIMEOUT_MS = 300;
+    private static final int PICTURE_MAX_SIDE = 2560;
+    private static final int FIRST_FRAME_POLL_MS = 50;
+    private static final int FIRST_FRAME_TIMEOUT_MS = 10000;
+    // The keyboard comes back after folding, but not after spending a while in another app
+    private static final int KEYBOARD_RESTORE_MS = 10000;
     // Finger travel for one mouse wheel notch
     private static final float SCROLL_NOTCH_DP = 40;
     private static final int WHEEL_DELTA = 120;
@@ -120,7 +135,30 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
     private final ViewportTransform viewport = new ViewportTransform();
     private GestureController gestures;
+    // The trackpad below the video on unfolded phones
+    private GestureController padGestures;
     private StreamToolbar toolbar;
+    // The part of the window that shows the video. Only this shrinks when the tools open.
+    private FrameLayout streamFrame;
+    private boolean ensureVisiblePending;
+    private boolean stretchVideo;
+    // What we took over from the activity that had the previous stream
+    private StreamState restoredState;
+    private PreviousPicture previousPicture;
+    private boolean zoomRestorePending;
+    private boolean keyboardRestorePending;
+    private long firstFrameDeadline;
+    // What the next activity will take over from us
+    private StreamState savedState;
+    private long keyboardSeenTime;
+    private int restartToken;
+    private boolean forgetState;
+    private long lastInputTime;
+    private HeldInput heldInput = new HeldInput();
+    private boolean repeatingKey;
+    private boolean backClosesTools;
+    private boolean leftButtonDown, movedWhileDown;
+    private long lastClickTime;
     private RemoteInputConnection textInput;
     // Null if the keyboard shouldn't open by itself
     private TextFieldProbe textFieldProbe;
@@ -287,6 +325,8 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         // allows proper touch splitting, which the OSC relies upon.
         backgroundTouchView = findViewById(R.id.backgroundTouchView);
         backgroundTouchView.setOnTouchListener(this);
+        streamFrame = findViewById(R.id.streamFrame);
+        restoredState = (StreamState)getLastNonConfigurationInstance();
         setupFoldDeskUi();
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -543,10 +583,11 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         if (prefConfig.onscreenController) {
             // create virtual onscreen controller
             virtualController = new VirtualController(controllerHandler,
-                    (FrameLayout)streamView.getParent(),
+                    (FrameLayout)toolbar.getParent(),
                     this);
             virtualController.refreshLayout();
             virtualController.show();
+            toolbar.bringToFront();
         }
 
         if (prefConfig.usbDriver) {
@@ -626,6 +667,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         if (virtualController != null) {
             // Refresh layout of OSC for possible new screen size
             virtualController.refreshLayout();
+            toolbar.bringToFront();
         }
     }
 
@@ -635,8 +677,8 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                 new PictureInPictureParams.Builder()
                         .setAspectRatio(new Rational(prefConfig.width, prefConfig.height))
                         .setSourceRectHint(new Rect(
-                                streamView.getLeft(), streamView.getTop(),
-                                streamView.getRight(), streamView.getBottom()));
+                                streamFrame.getLeft() + streamView.getLeft(), streamFrame.getTop() + streamView.getTop(),
+                                streamFrame.getLeft() + streamView.getRight(), streamFrame.getTop() + streamView.getBottom()));
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             builder.setAutoEnterEnabled(autoEnter);
@@ -734,6 +776,8 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     private void adjustUiStateForPip(boolean isPip) {
         if (isPip) {
             isHidingOverlays = true;
+            toolbar.setVisibility(View.GONE);
+            setVideoFrame(null, 0, 0);
 
             if (virtualController != null) {
                 virtualController.hide();
@@ -752,6 +796,8 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         }
         else {
             isHidingOverlays = false;
+            toolbar.setVisibility(View.VISIBLE);
+            toolbar.reloadSettings();
 
             // Restore overlays to previous state when leaving PiP
 
@@ -811,6 +857,10 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         // With Android native pointer capture, capture is lost when focus is lost,
         // so it must be requested again when focus is regained.
         inputCaptureProvider.onWindowFocusChanged(hasFocus);
+
+        if (hasFocus) {
+            restoreKeyboard();
+        }
     }
 
     private boolean isRefreshRateEqualMatch(float refreshRate) {
@@ -1012,22 +1062,12 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             }
         }
 
-        if (prefConfig.autoResolution) {
-            // Avoid any scaling if the stream exactly matches our window
-            Rect window = getWindowManager().getCurrentWindowMetrics().getBounds();
-            streamView.getHolder().setFixedSize(prefConfig.width, prefConfig.height);
-            if (window.width() != prefConfig.width || window.height() != prefConfig.height) {
-                streamView.setDesiredAspectRatio((double)prefConfig.width / (double)prefConfig.height);
-            }
-        }
-        else if (prefConfig.stretchVideo || aspectRatioMatch) {
-            // Set the surface to the size of the video
-            streamView.getHolder().setFixedSize(prefConfig.width, prefConfig.height);
-        }
-        else {
-            // Set the surface to scale based on the aspect ratio of the stream
-            streamView.setDesiredAspectRatio((double)prefConfig.width / (double)prefConfig.height);
-        }
+        // The view is resized whenever the tools open, but the surface always has the size of the video.
+        // setVideoFrame() takes care of the aspect ratio.
+        streamView.getHolder().setFixedSize(prefConfig.width, prefConfig.height);
+        stretchVideo = prefConfig.stretchVideo && !prefConfig.autoResolution || aspectRatioMatch;
+        Rect window = getWindowManager().getCurrentWindowMetrics().getBounds();
+        applyVideoAspect(window.width(), window.height());
 
         // Set the desired refresh rate that will get passed into setFrameRate() later
         desiredRefreshRate = displayRefreshRate;
@@ -1145,6 +1185,10 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             // Ungrab input to prevent further input device notifications
             setInputGrabState(false);
         }
+        else if (isStreamReady() && !isInPictureInPictureMode()) {
+            // Folding the phone may take the surface away before we can restart the stream
+            capturePicture(null);
+        }
 
         super.onPause();
     }
@@ -1163,6 +1207,11 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         boolean interrupted = !displayedFailureDialog && !isFinishing();
         uiHandler.removeCallbacks(checkWindowSize);
         uiHandler.removeCallbacks(restartForQuality);
+        if (!isChangingConfigurations() && !displayedFailureDialog) {
+            // If we were still taking a picture for the restart, onResume() will do it instead
+            restartToken++;
+            restarting = false;
+        }
 
         if (conn != null) {
             int videoFormat = decoderRenderer.getActiveVideoFormat();
@@ -1244,12 +1293,32 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         if (reconnectOnResume) {
             uiHandler.post(this::restartStream);
         }
+        else if (!isInPictureInPictureMode()) {
+            // The stream survived the pause, so the picture taken for it isn't needed
+            if (!restarting) {
+                savedState = null;
+                keyboardSeenTime = 0;
+            }
+            toolbar.reloadSettings();
+            // The size for unfolded phones is a setting too
+            scheduleWindowSizeCheck();
+        }
+    }
+
+    // recreate() hands this to the next activity
+    @Override
+    @SuppressWarnings("deprecation")
+    public Object onRetainNonConfigurationInstance() {
+        return restarting && !forgetState ? savedState : null;
     }
 
     // We stay around in the background, so shortcuts for another PC or app end up here
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        // The old picture and the unsent text belong to the previous PC or app
+        forgetState = !TextUtils.equals(getIntent().getStringExtra(EXTRA_PC_UUID), intent.getStringExtra(EXTRA_PC_UUID)) ||
+                getIntent().getIntExtra(EXTRA_APP_ID, 0) != intent.getIntExtra(EXTRA_APP_ID, 0);
         setIntent(intent);
         restartStream();
     }
@@ -1260,16 +1329,229 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             return;
         }
         restarting = true;
+        if (!isStreamReady()) {
+            finishRestart();
+            return;
+        }
+
+        // Take a picture first, so there is something to look at until the new stream arrives
+        int token = ++restartToken;
+        Runnable next = () -> {
+            if (token == restartToken) {
+                restartToken++;
+                if (displayedFailureDialog) {
+                    // The connection was lost in the meantime and the user has already been told
+                    restarting = false;
+                    return;
+                }
+                finishRestart();
+            }
+        };
+        capturePicture(next);
+        uiHandler.postDelayed(next, PICTURE_TIMEOUT_MS);
+    }
+
+    private void finishRestart() {
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
+        if (isStreamReady()) {
+            rememberState();
+        }
+        else if (savedState == null) {
+            // We never got to show a new picture, so pass on what we were given
+            savedState = restoredState != null ? restoredState : new StreamState();
+        }
+        savedState.modifiers = toolbar.getActiveModifiers();
+        savedState.keyboard = isKeyboardVisible() || keyboardRestorePending ||
+                (keyboardSeenTime != 0 && SystemClock.uptimeMillis() - keyboardSeenTime < KEYBOARD_RESTORE_MS);
+
         displayedFailureDialog = true;
         stopConnection();
+        if (textInput != null) {
+            // Not connected anymore, so the syllable being composed ends up in heldInput
+            textInput.flushAndReset();
+        }
+        savedState.held = heldInput;
         recreate();
+    }
+
+    private void rememberState() {
+        if (savedState == null) {
+            savedState = new StreamState();
+        }
+        savedState.shape = toolbar.getShape();
+        savedState.zoom = viewport.getScale();
+        float width = Math.max(1f, viewport.getContentWidth());
+        float height = Math.max(1f, viewport.getContentHeight());
+        savedState.focusX = gestures.getLastContentX() / width;
+        savedState.focusY = gestures.getLastContentY() / height;
+        savedState.centerX = viewport.toContentX(streamFrame.getWidth() / 2f) / width;
+        savedState.centerY = viewport.toContentY((streamFrame.getHeight() - viewport.getBottomInset()) / 2f) / height;
+        if (isKeyboardVisible()) {
+            keyboardSeenTime = SystemClock.uptimeMillis();
+        }
+    }
+
+    // Copies what the video currently shows. Calls back in any case, unless there is nobody to call.
+    private void capturePicture(Runnable done) {
+        rememberState();
+        StreamState state = savedState;
+        float shownWidth = viewport.getContentWidth() * viewport.getScale();
+        if (shownWidth < 1f || !streamView.getHolder().getSurface().isValid()) {
+            if (done != null) {
+                done.run();
+            }
+            return;
+        }
+
+        float limit = Math.min(1f, PICTURE_MAX_SIDE / (float)Math.max(prefConfig.width, prefConfig.height));
+        float ratio = Math.min(limit, shownWidth / prefConfig.width);
+        float left = streamView.getLeft() + viewport.getTranslationX();
+        float top = streamView.getTop() + viewport.getTranslationY();
+        int frameWidth = streamFrame.getWidth();
+        int frameHeight = streamFrame.getHeight();
+        try {
+            Bitmap bitmap = Bitmap.createBitmap(Math.max(1, Math.round(prefConfig.width * ratio)),
+                    Math.max(1, Math.round(prefConfig.height * ratio)), Bitmap.Config.ARGB_8888);
+            PixelCopy.request(streamView, bitmap, result -> {
+                if (result == PixelCopy.SUCCESS) {
+                    state.picture = bitmap;
+                    state.pictureScale = shownWidth / bitmap.getWidth();
+                    state.pictureLeft = left;
+                    state.pictureTop = top;
+                    state.frameWidth = frameWidth;
+                    state.frameHeight = frameHeight;
+                }
+                if (done != null) {
+                    done.run();
+                }
+            }, uiHandler);
+        } catch (IllegalArgumentException | OutOfMemoryError e) {
+            // The surface went away. We can do without a picture.
+            LimeLog.warning("No picture of the previous screen: " + e);
+            if (done != null) {
+                done.run();
+            }
+        }
+    }
+
+    private void restoreState() {
+        if (restoredState == null) {
+            return;
+        }
+        heldInput = restoredState.held;
+        toolbar.restoreModifiers(restoredState.modifiers);
+        zoomRestorePending = restoredState.zoom > 1f;
+        keyboardRestorePending = restoredState.keyboard;
+        if (restoredState.picture != null) {
+            previousPicture = new PreviousPicture(this, restoredState);
+            streamFrame.addView(previousPicture, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        }
+    }
+
+    // The keyboard can only open once nothing else covers our window
+    private void restoreKeyboard() {
+        if (keyboardRestorePending && hasWindowFocus()) {
+            keyboardRestorePending = false;
+            uiHandler.post(this::showKeyboard);
+        }
+    }
+
+    // Keys and text may be sent. Until then the user is looking at the previous picture.
+    private boolean isStreamReady() {
+        return connected && previousPicture == null;
+    }
+
+    private void onStreamConnected() {
+        toolbar.setLink(StreamToolbar.Link.OK);
+        restoreKeyboard();
+        if (previousPicture == null) {
+            onStreamReady();
+        }
+        else {
+            firstFrameDeadline = SystemClock.uptimeMillis() + FIRST_FRAME_TIMEOUT_MS;
+            waitForFirstFrame.run();
+        }
+    }
+
+    // A surface without any frames has nothing to copy
+    private final Runnable waitForFirstFrame = new Runnable() {
+        @Override
+        public void run() {
+            if (!connected || previousPicture == null) {
+                return;
+            }
+            if (SystemClock.uptimeMillis() >= firstFrameDeadline) {
+                // If there is no video at all, connectionTerminated() tells the user about it
+                removePreviousPicture();
+                return;
+            }
+            try {
+                PixelCopy.request(streamView, Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888), result -> {
+                    if (result == PixelCopy.SUCCESS) {
+                        removePreviousPicture();
+                    }
+                    else {
+                        uiHandler.postDelayed(waitForFirstFrame, FIRST_FRAME_POLL_MS);
+                    }
+                }, uiHandler);
+            } catch (IllegalArgumentException e) {
+                uiHandler.postDelayed(this, FIRST_FRAME_POLL_MS);
+            }
+        }
+    };
+
+    private void removePreviousPicture() {
+        if (previousPicture == null) {
+            return;
+        }
+        streamFrame.removeView(previousPicture);
+        previousPicture = null;
+        restoredState = null;
+        if (connected) {
+            onStreamReady();
+        }
+    }
+
+    private void onStreamReady() {
+        if (!heldInput.isEmpty()) {
+            heldInput.drainTo(new HeldInput.Sink() {
+                @Override
+                public void backspaces(int count) {
+                    for (int i = 0; i < count; i++) {
+                        sendVk(VK_BACK, true, 0);
+                        sendVk(VK_BACK, false, 0);
+                    }
+                }
+
+                @Override
+                public void text(String text) {
+                    conn.sendUtf8Text(text);
+                }
+
+                @Override
+                public void enter() {
+                    sendVk(VK_RETURN, true, 0);
+                    sendVk(VK_RETURN, false, 0);
+                }
+            });
+        }
+        for (StreamToolbar.Modifier modifier : toolbar.getActiveModifiers()) {
+            winModifierUsed = false;
+            sendVk(getModifierVk(modifier), true, 0);
+        }
+        toolbar.showHintOnce();
     }
 
     private final Runnable restartForQuality = this::restartStream;
 
     private int[] chooseStreamSize() {
         Rect window = getWindowManager().getCurrentWindowMetrics().getBounds();
-        return StreamSizing.choose(window.width(), window.height());
+        return StreamSizing.chooseForWindow(window.width(), window.height(), getResources().getDisplayMetrics().density,
+                PreferenceManager.getDefaultSharedPreferences(this)
+                        .getString(StreamSizing.PREF_FOLD_SIZE, StreamSizing.FOLD_SIZE_MONITOR));
     }
 
     private int getQuality() {
@@ -1301,8 +1583,12 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
             int[] size = chooseStreamSize();
             if (size[0] != prefConfig.width || size[1] != prefConfig.height) {
+                long idle = SystemClock.uptimeMillis() - lastInputTime;
+                if (idle < RESIZE_IDLE_MS) {
+                    uiHandler.postDelayed(this, RESIZE_IDLE_MS - idle);
+                    return;
+                }
                 LimeLog.info("Window changed, switching stream to " + size[0] + "x" + size[1]);
-                displayTransientMessage(getResources().getString(R.string.fd_restart_reconnecting));
                 restartStream();
             }
         }
@@ -1320,60 +1606,137 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         streamView.setScaleY(viewport.getScale());
         streamView.setTranslationX(viewport.getTranslationX());
         streamView.setTranslationY(viewport.getTranslationY());
+        toolbar.setZoom(viewport.getScale());
+    }
+
+    // Leaves the view free to fill the frame if that is what the video does anyway
+    private void applyVideoAspect(int frameWidth, int frameHeight) {
+        double aspect = (double)prefConfig.width / prefConfig.height;
+        boolean fills = stretchVideo || frameHeight <= 0 ||
+                Math.abs((double)frameWidth / frameHeight / aspect - 1) < 0.003;
+        streamView.setDesiredAspectRatio(fills ? 0 : aspect);
+    }
+
+    // The whole window if the frame is null
+    private void setVideoFrame(Rect frame, int bottomInset, int leftInset) {
+        FrameLayout.LayoutParams params = (FrameLayout.LayoutParams)streamFrame.getLayoutParams();
+        int width = frame == null ? FrameLayout.LayoutParams.MATCH_PARENT : frame.width();
+        int height = frame == null ? FrameLayout.LayoutParams.MATCH_PARENT : frame.height();
+        int left = frame == null ? 0 : frame.left;
+        int top = frame == null ? 0 : frame.top;
+        boolean moved = params.width != width || params.height != height ||
+                params.leftMargin != left || params.topMargin != top;
+        // Keep the text field the user just tapped above the keyboard
+        ensureVisiblePending = bottomInset > 0 && (ensureVisiblePending || moved ||
+                bottomInset != (int)viewport.getBottomInset() || leftInset != (int)viewport.getLeftInset());
+        viewport.setBottomInset(bottomInset);
+        viewport.setLeftInset(leftInset);
+        if (previousPicture != null) {
+            previousPicture.setBottomInset(bottomInset);
+            previousPicture.setShape(toolbar.getShape(), 0);
+        }
+
+        if (moved) {
+            params.gravity = Gravity.TOP | Gravity.LEFT;
+            params.width = width;
+            params.height = height;
+            params.leftMargin = left;
+            params.topMargin = top;
+            applyVideoAspect(frame == null ? toolbar.getRootView().getWidth() : width,
+                    frame == null ? toolbar.getRootView().getHeight() : height);
+            streamFrame.setLayoutParams(params);
+        }
+        else if (!streamFrame.isLayoutRequested()) {
+            updateViewport();
+        }
+    }
+
+    // Both the frame and the video have their final size here
+    private void updateViewport() {
+        float oldWidth = viewport.getContentWidth();
+        float oldHeight = viewport.getContentHeight();
+        viewport.setLayout(streamFrame.getWidth(), streamFrame.getHeight(),
+                streamView.getLeft(), streamView.getTop(), streamView.getWidth(), streamView.getHeight());
+        if (oldWidth > 0 && oldHeight > 0 &&
+                (oldWidth != viewport.getContentWidth() || oldHeight != viewport.getContentHeight())) {
+            gestures.contentResized(viewport.getContentWidth() / oldWidth, viewport.getContentHeight() / oldHeight);
+            padGestures.contentResized(viewport.getContentWidth() / oldWidth, viewport.getContentHeight() / oldHeight);
+        }
+        if (streamFrame.getWidth() > 0 && zoomRestorePending) {
+            zoomRestorePending = false;
+            viewport.restore(restoredState.zoom, restoredState.centerX, restoredState.centerY);
+        }
+        if (ensureVisiblePending) {
+            ensureVisiblePending = false;
+            viewport.ensureVisible(gestures.getLastContentX(), gestures.getLastContentY(),
+                    SCROLL_NOTCH_DP * getResources().getDisplayMetrics().density);
+        }
+        applyViewportTransform();
     }
 
     private void setupFoldDeskUi() {
-        gestures = new GestureController(viewport, gestureOutput, getResources().getDisplayMetrics().density);
+        float density = getResources().getDisplayMetrics().density;
+        gestures = new GestureController(viewport, gestureOutput, density);
         gestures.setTrackpadMode(prefConfig.touchscreenTrackpad);
+        padGestures = new GestureController(viewport, padOutput, density);
+        padGestures.setDetachedPad();
 
         toolbar = new StreamToolbar(this, toolbarListener);
         toolbar.setTrackpadMode(prefConfig.touchscreenTrackpad);
-        toolbar.setQualityLabel(getQualityLabel());
+        toolbar.setQuality(getToolbarQuality());
         // The bitrate comes from the settings when the resolution does
-        toolbar.setQualityVisible(prefConfig.autoResolution);
-        ((ViewGroup)streamView.getParent()).addView(toolbar, new FrameLayout.LayoutParams(
+        toolbar.setQualityFixed(!prefConfig.autoResolution);
+        ((ViewGroup)streamFrame.getParent()).addView(toolbar, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
-        View.OnLayoutChangeListener layoutListener = (v, l, t, r, b, oldL, oldT, oldR, oldB) -> {
-            if (l == oldL && t == oldT && r == oldR && b == oldB) {
-                return;
-            }
-            viewport.setViewport(backgroundTouchView.getWidth(), backgroundTouchView.getHeight());
-            viewport.setContent(streamView.getLeft(), streamView.getTop(), streamView.getWidth(), streamView.getHeight());
-            applyViewportTransform();
-            if (v == backgroundTouchView) {
-                scheduleWindowSizeCheck();
-            }
-        };
-        backgroundTouchView.addOnLayoutChangeListener(layoutListener);
+        View.OnLayoutChangeListener layoutListener = (v, l, t, r, b, oldL, oldT, oldR, oldB) -> updateViewport();
+        streamFrame.addOnLayoutChangeListener(layoutListener);
         streamView.addOnLayoutChangeListener(layoutListener);
 
-        backgroundTouchView.setOnApplyWindowInsetsListener((v, insets) -> {
-            int imeHeight = insets.getInsets(WindowInsets.Type.ime()).bottom;
-            if (imeHeight != (int)viewport.getBottomInset()) {
-                viewport.setBottomInset(imeHeight);
-                toolbar.setBottomInset(imeHeight);
-                if (imeHeight > 0) {
-                    // Keep the text field the user just tapped above the keyboard
-                    viewport.ensureVisible(gestures.getLastContentX(), gestures.getLastContentY(),
-                            SCROLL_NOTCH_DP * getResources().getDisplayMetrics().density);
-                }
-                applyViewportTransform();
+        // Opening the tools resizes the video but not the toolbar, so this only sees window changes
+        toolbar.addOnLayoutChangeListener((v, l, t, r, b, oldL, oldT, oldR, oldB) -> {
+            if (r - l != oldR - oldL || b - t != oldB - oldT) {
+                scheduleWindowSizeCheck();
             }
-            return insets;
         });
+        restoreState();
     }
 
-    private final GestureController.Output gestureOutput = new GestureController.Output() {
+    // The video may be shown smaller than the PC's screen, so send positions between two pixels too
+    private void sendContentPosition(float x, float y, float width, float height) {
+        int scale = ViewportTransform.positionScale(width, height);
+        conn.sendMousePosition((short)(x * scale), (short)(y * scale), (short)(width * scale), (short)(height * scale));
+    }
+
+    // The trackpad and the video share one mouse pointer
+    private final GestureController.Output gestureOutput = new StreamGestureOutput() {
         @Override
         public void moveMouse(float contentX, float contentY) {
-            conn.sendMousePosition((short)contentX, (short)contentY,
-                    (short)viewport.getContentWidth(), (short)viewport.getContentHeight());
+            padGestures.setLastContent(contentX, contentY);
+            super.moveMouse(contentX, contentY);
+        }
+    };
+
+    private final GestureController.Output padOutput = new StreamGestureOutput() {
+        @Override
+        public void moveMouse(float contentX, float contentY) {
+            gestures.setLastContent(contentX, contentY);
+            super.moveMouse(contentX, contentY);
+        }
+    };
+
+    private class StreamGestureOutput implements GestureController.Output {
+        @Override
+        public void moveMouse(float contentX, float contentY) {
+            movedWhileDown |= leftButtonDown;
+            sendContentPosition(contentX, contentY, viewport.getContentWidth(), viewport.getContentHeight());
         }
 
         @Override
         public void leftDown() {
             flushTextInput();
+            leftButtonDown = true;
+            movedWhileDown = false;
             conn.sendMouseButtonDown(MouseButtonPacket.BUTTON_LEFT);
         }
 
@@ -1381,6 +1744,14 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         public void leftUp() {
             conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_LEFT);
             releaseToolbarModifiers();
+            if (leftButtonDown) {
+                // A drag or a double click has probably selected something
+                long now = SystemClock.uptimeMillis();
+                toolbar.setSelectionSignal(movedWhileDown ||
+                        now - lastClickTime <= GestureController.DOUBLE_TAP_GAP_MS);
+                lastClickTime = movedWhileDown ? 0 : now;
+            }
+            leftButtonDown = false;
         }
 
         @Override
@@ -1433,7 +1804,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         public void cancel(Runnable r) {
             uiHandler.removeCallbacks(r);
         }
-    };
+    }
 
     private static final byte KEY_FLAGS_NONE = 0;
     private static final short VK_BACK = 0x08, VK_TAB = 0x09, VK_RETURN = 0x0D, VK_HANGUL = 0x15, VK_HANJA = 0x19,
@@ -1473,7 +1844,8 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
     // Presses a key together with whatever modifiers are active on the toolbar
     private void tapKey(short vk, StreamToolbar.Modifier... extraModifiers) {
-        if (!connected) {
+        if (!isStreamReady()) {
+            toolbar.showNotice(getResources().getString(R.string.fd_st_wait_new));
             return;
         }
         winModifierUsed = true;
@@ -1494,7 +1866,9 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         for (int i = extraModifiers.length - 1; i >= 0; i--) {
             sendVk(getModifierVk(extraModifiers[i]), false, 0);
         }
-        releaseToolbarModifiers();
+        if (!repeatingKey) {
+            releaseToolbarModifiers();
+        }
     }
 
     private String getQualityLabel() {
@@ -1505,6 +1879,14 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         }
     }
 
+    private StreamToolbar.Quality getToolbarQuality() {
+        switch (getQuality()) {
+            case QUALITY_HIGH: return StreamToolbar.Quality.HIGH;
+            case QUALITY_SAVER: return StreamToolbar.Quality.SAVER;
+            default: return StreamToolbar.Quality.AUTO;
+        }
+    }
+
     private final StreamToolbar.Listener toolbarListener = new StreamToolbar.Listener() {
         @Override
         public void onAction(StreamToolbar.Action action) {
@@ -1512,7 +1894,9 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                 finish();
                 return;
             }
-            if (!connected) {
+            lastInputTime = SystemClock.uptimeMillis();
+            if (!isStreamReady() && action != StreamToolbar.Action.KEYBOARD && action != StreamToolbar.Action.TOUCH_MODE) {
+                toolbar.showNotice(getResources().getString(R.string.fd_st_wait_new));
                 return;
             }
             dismissTextFieldProbe();
@@ -1541,7 +1925,8 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                     toolbar.setTrackpadMode(trackpad);
                     PreferenceManager.getDefaultSharedPreferences(Game.this).edit()
                             .putBoolean(PreferenceConfiguration.TOUCHSCREEN_TRACKPAD_PREF_STRING, trackpad).apply();
-                    displayTransientMessage(getResources().getString(trackpad ? R.string.fd_mode_trackpad : R.string.fd_mode_touch));
+                    toolbar.showNotice(getResources().getString(R.string.fd_st_touch_changed,
+                            getResources().getString(trackpad ? R.string.fd_mode_trackpad : R.string.fd_mode_touch)));
                     break;
                 }
                 case ZOOM_RESET:
@@ -1549,10 +1934,14 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                     applyViewportTransform();
                     break;
                 case QUALITY:
+                    if (!prefConfig.autoResolution) {
+                        toolbar.showNotice(getResources().getString(R.string.fd_st_quality_fixed));
+                        break;
+                    }
                     PreferenceManager.getDefaultSharedPreferences(Game.this).edit()
                             .putInt(PREF_QUALITY, (getQuality() + 1) % 3).apply();
-                    toolbar.setQualityLabel(getQualityLabel());
-                    displayTransientMessage(getResources().getString(R.string.fd_tb_quality_value, getQualityLabel()));
+                    toolbar.setQuality(getToolbarQuality());
+                    toolbar.showNotice(getResources().getString(R.string.fd_st_quality_changed, getQualityLabel()));
                     // Wait in case the user is cycling through the options
                     uiHandler.removeCallbacks(restartForQuality);
                     uiHandler.postDelayed(restartForQuality, QUALITY_SETTLE_MS);
@@ -1567,9 +1956,11 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
         @Override
         public void onModifierChanged(StreamToolbar.Modifier modifier, boolean active) {
-            if (!connected) {
+            if (!isStreamReady()) {
+                // onStreamReady() presses the ones that are still on
                 return;
             }
+            lastInputTime = SystemClock.uptimeMillis();
             if (active) {
                 dismissTextFieldProbe();
                 flushTextInput();
@@ -1586,6 +1977,68 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                 }
             }
             sendVk(getModifierVk(modifier), active, 0);
+        }
+
+        @Override
+        public void onRepeat(boolean active) {
+            repeatingKey = active;
+            if (!active) {
+                releaseToolbarModifiers();
+            }
+        }
+
+        @Override
+        public void onVideoLayout(Rect frame, int bottomInset, int leftInset) {
+            if (!isHidingOverlays) {
+                setVideoFrame(frame, bottomInset, leftInset);
+            }
+        }
+
+        @Override
+        public void onPadTouch(MotionEvent event) {
+            if (isStreamReady()) {
+                lastInputTime = SystemClock.uptimeMillis();
+                handleFingerEvent(padGestures, event);
+            }
+        }
+
+        @Override
+        public void onPadButton(boolean right, boolean down, boolean canceled) {
+            if (!isStreamReady()) {
+                return;
+            }
+            lastInputTime = SystemClock.uptimeMillis();
+            if (down) {
+                dismissTextFieldProbe();
+            }
+            if (!right) {
+                if (down) {
+                    padOutput.leftDown();
+                }
+                else {
+                    boolean clicked = !canceled && !movedWhileDown;
+                    padOutput.leftUp();
+                    if (clicked) {
+                        padOutput.tapClicked();
+                    }
+                }
+            }
+            else if (down) {
+                flushTextInput();
+                conn.sendMouseButtonDown(MouseButtonPacket.BUTTON_RIGHT);
+            }
+            else {
+                conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_RIGHT);
+                releaseToolbarModifiers();
+            }
+        }
+
+        @Override
+        public void onHideKeyboard() {
+            keyboardRestorePending = false;
+            if (isKeyboardVisible()) {
+                toggleKeyboard();
+            }
         }
     };
 
@@ -1626,7 +2079,12 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     private final RemoteInputConnection.Host textInputHost = new RemoteInputConnection.Host() {
         @Override
         public void sendBackspaces(int count) {
-            for (int i = 0; connected && i < count; i++) {
+            lastInputTime = SystemClock.uptimeMillis();
+            if (!isStreamReady()) {
+                heldInput.backspace(count);
+                return;
+            }
+            for (int i = 0; i < count; i++) {
                 sendVk(VK_BACK, true, 0);
                 sendVk(VK_BACK, false, 0);
             }
@@ -1634,8 +2092,12 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
         @Override
         public void sendText(String text) {
-            if (connected) {
+            lastInputTime = SystemClock.uptimeMillis();
+            if (isStreamReady()) {
                 conn.sendUtf8Text(text);
+            }
+            else {
+                heldInput.text(text);
             }
         }
 
@@ -1651,6 +2113,10 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
         @Override
         public void sendEnter() {
+            if (!isStreamReady() && !toolbar.hasActiveModifiers()) {
+                heldInput.enter();
+                return;
+            }
             tapKey(VK_RETURN);
         }
 
@@ -1874,8 +2340,38 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         return handleKeyDown(event) || super.onKeyDown(keyCode, event);
     }
 
+    // Sheets and tools close before the keyboard, but the keyboard would get the back key first
+    private boolean closesTools(KeyEvent event) {
+        return event.getKeyCode() == KeyEvent.KEYCODE_BACK && toolbar != null &&
+                (event.getFlags() & KeyEvent.FLAG_VIRTUAL_HARD_KEY) != 0;
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() {
+        if (toolbar.goBack()) {
+            return;
+        }
+        if (isKeyboardVisible()) {
+            toggleKeyboard();
+        }
+        else if (connected) {
+            toolbar.showDisconnectSheet();
+        }
+        else {
+            finish();
+        }
+    }
+
     @Override
     public boolean handleKeyDown(KeyEvent event) {
+        if (closesTools(event)) {
+            backClosesTools = toolbar.canGoBack();
+            if (backClosesTools) {
+                return true;
+            }
+        }
+
         // Pass-through virtual navigation keys
         if ((event.getFlags() & KeyEvent.FLAG_VIRTUAL_HARD_KEY) != 0) {
             return false;
@@ -1926,6 +2422,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             }
 
             dismissTextFieldProbe();
+            lastInputTime = SystemClock.uptimeMillis();
 
             // We'll send it as a raw key event if we have a key mapping, otherwise we'll send it
             // as UTF-8 text (if it's a printable character).
@@ -1970,6 +2467,14 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
     @Override
     public boolean handleKeyUp(KeyEvent event) {
+        if (closesTools(event) && backClosesTools) {
+            backClosesTools = false;
+            if (!event.isCanceled()) {
+                toolbar.goBack();
+            }
+            return true;
+        }
+
         // Pass-through virtual navigation keys
         if ((event.getFlags() & KeyEvent.FLAG_VIRTUAL_HARD_KEY) != 0) {
             return false;
@@ -2404,8 +2909,10 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                     // Captured mice and touchpads don't report a position in the view
                     if (view != null && (eventSource & InputDevice.SOURCE_CLASS_POINTER) != 0 &&
                             !inputCaptureProvider.eventHasRelativeMouseAxes(event)) {
-                        gestures.setLastContent(view == streamView ? event.getX(0) : viewport.toContentX(event.getX(0)),
-                                view == streamView ? event.getY(0) : viewport.toContentY(event.getY(0)));
+                        float x = view == streamView ? event.getX(0) : viewport.toContentX(event.getX(0));
+                        float y = view == streamView ? event.getY(0) : viewport.toContentY(event.getY(0));
+                        gestures.setLastContent(x, y);
+                        padGestures.setLastContent(x, y);
                     }
                 }
 
@@ -2607,7 +3114,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                     return true;
                 }
 
-                return handleFingerEvent(event);
+                return handleFingerEvent(gestures, event);
             }
 
             // Handled a known source
@@ -2618,8 +3125,8 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         return false;
     }
 
-    // Coordinates are relative to the background view, which is not zoomed
-    private boolean handleFingerEvent(MotionEvent event) {
+    // Coordinates are relative to the background view, which is not zoomed, or to the trackpad
+    private boolean handleFingerEvent(GestureController gestures, MotionEvent event) {
         int index = event.getActionIndex();
 
         switch (event.getActionMasked()) {
@@ -2720,7 +3227,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         eventX = Math.min(Math.max(eventX, 0), streamView.getWidth());
         eventY = Math.min(Math.max(eventY, 0), streamView.getHeight());
 
-        conn.sendMousePosition((short)eventX, (short)eventY, (short)streamView.getWidth(), (short)streamView.getHeight());
+        sendContentPosition(eventX, eventY, streamView.getWidth(), streamView.getHeight());
     }
 
     @Override
@@ -2737,6 +3244,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             // NB: This is still needed even when we call the newer requestUnbufferedDispatch()!
             view.requestUnbufferedDispatch(event);
         }
+        lastInputTime = SystemClock.uptimeMillis();
 
         return handleMotionEvent(view, event);
     }
@@ -2764,6 +3272,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
         if (connecting || connected) {
             connecting = connected = false;
+            toolbar.setLink(StreamToolbar.Link.BUSY);
             updatePipAutoEnter();
 
             controllerHandler.stop();
@@ -2916,6 +3425,10 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
+                if (connected) {
+                    toolbar.setLink(connectionStatus == MoonBridge.CONN_STATUS_POOR ?
+                            StreamToolbar.Link.WEAK : StreamToolbar.Link.OK);
+                }
                 if (prefConfig.disableWarnings) {
                     return;
                 }
@@ -2964,6 +3477,8 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                     stopConnection();
                     return;
                 }
+
+                onStreamConnected();
 
                 // The window may have been resized while we were connecting
                 scheduleWindowSizeCheck();
@@ -3025,7 +3540,13 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             runOnUiThread(new Runnable() {
                 @Override
                 public void run() {
-                    Toast.makeText(Game.this, message, Toast.LENGTH_LONG).show();
+                    if (connected) {
+                        toolbar.showNotice(message);
+                    }
+                    else {
+                        // The spinner covers our own messages
+                        Toast.makeText(Game.this, message, Toast.LENGTH_LONG).show();
+                    }
                 }
             });
         }

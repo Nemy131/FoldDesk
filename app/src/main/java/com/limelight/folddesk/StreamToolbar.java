@@ -1,20 +1,29 @@
 package com.limelight.folddesk;
 
+import android.animation.ValueAnimator;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.SharedPreferences;
-import android.content.res.ColorStateList;
 import android.content.res.Configuration;
+import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Insets;
+import android.graphics.Paint;
+import android.graphics.Rect;
+import android.graphics.drawable.Drawable;
+import android.os.SystemClock;
+import android.preference.PreferenceManager;
 import android.text.TextUtils;
-import android.util.TypedValue;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.style.ImageSpan;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
-import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
+import android.view.animation.Interpolator;
+import android.view.animation.PathInterpolator;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -22,13 +31,18 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import com.limelight.R;
+import com.limelight.folddesk.ui.FdUi;
 
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.EnumMap;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Map;
 
 /**
- * 스트림 화면 위의 도구 막대. 부모를 꽉 채우지만 손잡이와 막대 밖의 터치는 뒤로 흘린다.
+ * 원격 화면 옆의 도구. 창을 꽉 채우지만 도구가 놓이지 않은 자리의 터치는 뒤로 흘린다. 자리는
+ * {@link ToolLayout}이 정하고, 영상이 놓일 자리는 {@link Listener#onVideoLayout}으로 알린다.
  * 포커스를 가져가면 키보드가 닫히므로 모든 자식은 포커스를 받지 않는다.
  */
 public final class StreamToolbar extends FrameLayout {
@@ -39,55 +53,106 @@ public final class StreamToolbar extends FrameLayout {
 
     public enum Modifier { CTRL, ALT, SHIFT, WIN }
 
+    public enum Quality { AUTO, HIGH, SAVER }
+
+    public enum Link { BUSY, WEAK, OK }
+
     public interface Listener {
         void onAction(Action action);
+
         void onModifierChanged(Modifier modifier, boolean active);
+
+        /** 길게 눌러 되풀이하던 키를 뗐다. 그동안의 누름은 onAction으로 온다. */
+        void onRepeat(boolean active);
+
+        /**
+         * 영상 틀의 자리(px)가 정해졌다.
+         *
+         * @param bottomInset 틀 안에서 키보드나 도구가 가린 아래쪽 높이
+         * @param leftInset   틀 안에서 띠가 가린 왼쪽 폭. 글을 쓰는 동안에만 0이 아니다
+         */
+        void onVideoLayout(Rect frame, int bottomInset, int leftInset);
+
+        void onPadTouch(MotionEvent event);
+
+        void onPadButton(boolean right, boolean down, boolean canceled);
+
+        void onHideKeyboard();
     }
 
     private static final String PREFS_NAME = "folddesk_toolbar";
-    private static final float DEFAULT_HANDLE_X = 1f;
-    private static final float DEFAULT_HANDLE_Y = 0.6f;
-    private static final int DANGER_TEXT_COLOR = 0xFFFF9A90;
+    private static final String PREF_HINT_SHOWN = "hint_shown";
+    private static final float OVERDRAG = 0.2f;
+    private static final int ANIMATION_MS = 200;
+    private static final long NOTICE_MIN_MS = 4000;
+    private static final long NOTICE_CHAR_MS = 110;
+    private static final Interpolator EASE = new PathInterpolator(0.2f, 0.8f, 0.3f, 1f);
 
     private final Listener listener;
     private final SharedPreferences prefs;
     private final EnumSet<Modifier> active = EnumSet.noneOf(Modifier.class);
-    private final Map<Modifier, View> modifierButtons = new EnumMap<>(Modifier.class);
 
+    // 화면을 이루는 뷰. 글자 크기나 화면 밀도가 바뀔 때만 다시 만든다.
+    private final Map<ToolLayout.Key, SlotView> slots = new EnumMap<>(ToolLayout.Key.class);
+    private ToolPaint paint;
+    private ToolsLayer tools;
     private HandleView handle;
-    private LinearLayout bottomArea;
-    private LinearLayout panel;
-    private LimitedScrollView scroll;
-    private TextView previewView;
-    private TextView touchModeButton;
-    private TextView qualityButton;
-
-    private boolean collapsed = true;
-    private boolean trackpadMode;
-    private String qualityLabel = "";
-    private boolean qualityVisible = true;
-    private String preview = "";
-    private int keyboardInset;
-    private Insets safeInsets = Insets.NONE;
+    private StatusView status;
+    private TextView pad;
+    private ScrollView scroll;
+    private BoxLayer scrollContent;
+    private TextView notice;
+    private FrameLayout sheet;
+    private ScrollView sheetCard;
+    private boolean sheetIsPlace;
+    private float density;
     private float builtFontScale;
     private int builtDensityDpi;
 
-    // 움직일 수 있는 범위 안에서의 위치(0~1).
-    private float handleX = DEFAULT_HANDLE_X;
-    private float handleY = DEFAULT_HANDLE_Y;
-    private String loadedOrientation;
+    private ToolLayout layout;
+    private boolean open;
+    private boolean front = true;
+    private float offset;
+    private boolean dragged;
+    private String device = "";
+    private ToolLayout.Shape shape;
+
+    private boolean trackpadMode;
+    private Quality quality = Quality.AUTO;
+    private boolean qualityFixed;
+    private String preview = "";
+    private Link link = Link.BUSY;
+    private float zoom = 1f;
+
+    private String nowMode = "swap";
+    private boolean selected;
+    private boolean copied;
+    private NowSlotRule.Tool nowTool;
+    private long nowChangedAt;
+
+    private Insets safeInsets = Insets.NONE;
+    private int keyboardInset;
+
+    private float dragFromBottom;
+    private float dragFromOffset;
+    private boolean dragging;
+    private float overdrag;
+    private ValueAnimator settle;
+
+    private final Runnable hideNotice = () -> notice.setVisibility(GONE);
+    private final Runnable notifyVideo = this::notifyVideoLayout;
 
     public StreamToolbar(Context context, Listener listener) {
         super(context);
         this.listener = listener;
-        this.prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-
+        prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         setClickable(false);
-        setFocusable(View.NOT_FOCUSABLE);
+        setFocusable(NOT_FOCUSABLE);
         setDescendantFocusability(FOCUS_BLOCK_DESCENDANTS);
-        // 방향키 순서와 저장한 손잡이 위치가 언어에 따라 뒤집히지 않게 한다.
+        // 방향키 순서와 도구를 놓는 쪽이 언어에 따라 뒤집히지 않게 한다.
         setLayoutDirection(LAYOUT_DIRECTION_LTR);
         build();
+        reloadSettings();
     }
 
     // ---- 공개 상태 ----
@@ -100,6 +165,10 @@ public final class StreamToolbar extends FrameLayout {
         return !active.isEmpty();
     }
 
+    public EnumSet<Modifier> getActiveModifiers() {
+        return EnumSet.copyOf(active);
+    }
+
     /** 켜진 조합키를 모두 끄고, 끈 것마다 알린다. */
     public void clearModifiers() {
         for (Modifier m : EnumSet.copyOf(active)) {
@@ -107,506 +176,1190 @@ public final class StreamToolbar extends FrameLayout {
         }
     }
 
+    /** 알리지 않고 표시만 켠다. 화면을 다시 만든 뒤에 쓴다. */
+    public void restoreModifiers(Collection<Modifier> modifiers) {
+        active.addAll(modifiers);
+        relayout();
+    }
+
     public void setTrackpadMode(boolean trackpad) {
         trackpadMode = trackpad;
-        touchModeButton.setText(trackpad ? R.string.fd_tb_trackpad : R.string.fd_tb_direct);
-        touchModeButton.setContentDescription(getContext().getString(
-                trackpad ? R.string.fd_tb_trackpad_desc : R.string.fd_tb_direct_desc));
+        refresh();
     }
 
-    public void setQualityLabel(String label) {
-        qualityLabel = label == null ? "" : label;
-        String text = qualityLabel.isEmpty()
-                ? getContext().getString(R.string.fd_tb_quality)
-                : getContext().getString(R.string.fd_tb_quality_value, qualityLabel);
-        qualityButton.setText(text);
-        qualityButton.setContentDescription(text);
+    public void setQuality(Quality quality) {
+        this.quality = quality;
+        refresh();
     }
 
-    public void setQualityVisible(boolean visible) {
-        qualityVisible = visible;
-        qualityButton.setVisibility(visible ? VISIBLE : GONE);
+    /** 해상도를 직접 정했으면 화질도 설정의 전송률을 따르므로 여기서 바꾸지 않는다. */
+    public void setQualityFixed(boolean fixed) {
+        qualityFixed = fixed;
+        refresh();
     }
 
-    /** 조합 중인 글자를 보여 준다. 비어 있으면 숨긴다. */
+    /** 조합 중인 글자를 키보드 칸에 보여 준다. 비어 있으면 그림으로 돌아간다. */
     public void setPreview(String held) {
-        preview = held == null ? "" : held;
-        previewView.setText(preview);
-        previewView.setVisibility(preview.isEmpty() ? INVISIBLE : VISIBLE);
-    }
-
-    /** 키보드가 가린 높이. 막대와 손잡이를 그 위로 올린다. */
-    public void setBottomInset(int px) {
-        int inset = Math.max(0, px);
-        if (inset != keyboardInset) {
-            keyboardInset = inset;
-            requestLayout();
+        String value = held == null ? "" : held;
+        if (!preview.equals(value)) {
+            preview = value;
+            refresh();
         }
     }
 
-    public void setCollapsed(boolean collapsed) {
-        this.collapsed = collapsed;
-        handle.setVisibility(collapsed ? VISIBLE : GONE);
-        panel.setVisibility(collapsed ? GONE : VISIBLE);
+    public void setLink(Link link) {
+        if (this.link != link) {
+            this.link = link;
+            refresh();
+        }
     }
 
-    public boolean isCollapsed() {
-        return collapsed;
+    public void setZoom(float scale) {
+        float rounded = Math.round(scale * 10f) / 10f;
+        if (rounded != zoom) {
+            zoom = rounded;
+            refresh();
+        }
+    }
+
+    /** 키보드 옆 칸을 고르는 신호. */
+    public void setSelectionSignal(boolean selected) {
+        if (this.selected != selected || (selected && copied)) {
+            this.selected = selected;
+            if (selected) {
+                copied = false;
+            }
+            refresh();
+        }
+    }
+
+    public ToolLayout.Shape getShape() {
+        return shape;
+    }
+
+    public ToolLayout getToolLayout() {
+        return layout;
+    }
+
+    public boolean isOpen() {
+        return open;
+    }
+
+    public void setOpen(boolean open) {
+        if (this.open != open) {
+            this.open = open;
+            front = true;
+            relayout();
+        }
+    }
+
+    /** 도구 자리와 키보드 옆 칸 설정을 다시 읽는다. */
+    public void reloadSettings() {
+        nowMode = PreferenceManager.getDefaultSharedPreferences(getContext())
+                .getString(NowSlotRule.PREF_KEY, "swap");
+        loadOffset();
+        relayout();
+    }
+
+    /** 뒤로 가기로 닫을 것(판이나 펼친 도구)이 있는가. */
+    public boolean canGoBack() {
+        return sheet != null || (open && shape != ToolLayout.Shape.FOLD);
+    }
+
+    /** @return 닫은 것이 있는가 */
+    public boolean goBack() {
+        if (sheet != null) {
+            closeSheet();
+            return true;
+        }
+        if (canGoBack()) {
+            setOpen(false);
+            return true;
+        }
+        return false;
+    }
+
+    /** 아직 보여 준 적이 없으면 단추 이름을 보는 법을 알린다. */
+    public void showHintOnce() {
+        if (!prefs.getBoolean(PREF_HINT_SHOWN, false)) {
+            prefs.edit().putBoolean(PREF_HINT_SHOWN, true).apply();
+            showNotice(getContext().getString(R.string.fd_st_hint));
+        }
+    }
+
+    public void showNotice(CharSequence text) {
+        notice.removeCallbacks(hideNotice);
+        boolean wasShown = notice.getVisibility() == VISIBLE;
+        notice.setText(text);
+        placeNotice();
+        notice.setVisibility(VISIBLE);
+        if (!wasShown) {
+            notice.setAlpha(0f);
+            notice.setTranslationY(-8f * density);
+            notice.animate().alpha(1f).translationY(0f).setDuration(ANIMATION_MS).setInterpolator(EASE);
+        }
+        notice.postDelayed(hideNotice, Math.max(NOTICE_MIN_MS, text.length() * NOTICE_CHAR_MS));
     }
 
     // ---- 화면 구성 ----
 
+    @SuppressLint("ClickableViewAccessibility")
     private void build() {
         Configuration config = getResources().getConfiguration();
         builtFontScale = config.fontScale;
         builtDensityDpi = config.densityDpi;
+        density = getResources().getDisplayMetrics().density;
+        Context context = getContext();
 
         removeAllViews();
-        modifierButtons.clear();
+        slots.clear();
+        sheet = null;
+        paint = new ToolPaint(context);
 
-        bottomArea = new LinearLayout(getContext());
-        bottomArea.setOrientation(LinearLayout.VERTICAL);
-        bottomArea.setGravity(Gravity.CENTER_HORIZONTAL);
-        addView(bottomArea, new LayoutParams(
-                LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
+        tools = new ToolsLayer(context);
+        addView(tools, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
-        buildPreview();
-        buildPanel();
+        handle = new HandleView(context, paint, new HandleView.Listener() {
+            @Override
+            public void onToggle() {
+                setOpen(!open);
+            }
 
-        handle = new HandleView(getContext());
-        addView(handle, new LayoutParams(dp(48), dp(48), Gravity.TOP | Gravity.LEFT));
+            @Override
+            public void onPlace() {
+                showPlaceSheet();
+            }
 
-        for (Modifier m : Modifier.values()) {
-            showModifier(m);
-        }
-        setTrackpadMode(trackpadMode);
-        setQualityLabel(qualityLabel);
-        setQualityVisible(qualityVisible);
-        setPreview(preview);
-        setCollapsed(collapsed);
-    }
+            @Override
+            public void onDragStart() {
+                startDrag();
+            }
 
-    private void buildPreview() {
-        previewView = new TextView(getContext());
-        previewView.setTextColor(Color.WHITE);
-        previewView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 28);
-        previewView.setGravity(Gravity.CENTER);
-        previewView.setIncludeFontPadding(false);
-        previewView.setMaxLines(1);
-        previewView.setBackgroundResource(R.drawable.fd_preview_bg);
-        previewView.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+            @Override
+            public void onDrag(float dy) {
+                drag(dy / density);
+            }
 
-        // 크기를 고정해 글자가 바뀔 때마다 스트림 화면 전체가 다시 배치되지 않게 한다.
-        int size = Math.max(dp(56), Math.round(previewView.getTextSize() * 1.8f));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(size, size);
-        lp.bottomMargin = dp(8);
-        bottomArea.addView(previewView, lp);
-    }
+            @Override
+            public void onDragEnd(boolean canceled) {
+                endDrag(canceled);
+            }
+        });
+        status = new StatusView(context, paint);
 
-    private void buildPanel() {
-        panel = new LinearLayout(getContext());
-        panel.setOrientation(LinearLayout.HORIZONTAL);
-        panel.setBackgroundResource(R.drawable.fd_panel_bg);
-        panel.setPadding(dp(6), dp(6), dp(6), dp(6));
-        // 버튼 사이의 틈을 눌러도 PC에 클릭이 가지 않게 막대 안의 터치는 여기서 소비한다.
-        panel.setClickable(true);
-        panel.setFocusable(View.NOT_FOCUSABLE);
+        pad = new TextView(context);
+        FdUi.text(pad, 12.5f, R.color.fd_text_muted);
+        pad.setGravity(Gravity.CENTER);
+        pad.setPadding(dp(16), dp(12), dp(16), dp(12));
+        pad.setBackgroundResource(R.drawable.fd_well_bg);
+        Drawable icon = context.getDrawable(R.drawable.fdi_pad).mutate();
+        icon.setTint(context.getColor(R.color.fd_accent));
+        icon.setBounds(0, 0, dp(34), dp(34));
+        // 그림과 글이 한 덩어리로 가운데에 오도록 그림도 글 안에 넣는다.
+        SpannableStringBuilder hint = new SpannableStringBuilder("\uFFFC\n")
+                .append(context.getString(R.string.fd_st_pad_hint));
+        hint.setSpan(new ImageSpan(icon), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        pad.setText(hint);
+        pad.setContentDescription(context.getString(R.string.fd_st_pad));
+        pad.setFocusable(NOT_FOCUSABLE);
+        pad.setOnTouchListener((v, event) -> {
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                v.requestUnbufferedDispatch(event);
+            }
+            listener.onPadTouch(event);
+            return true;
+        });
 
-        scroll = new LimitedScrollView(getContext());
-        scroll.setFocusable(View.NOT_FOCUSABLE);
+        scroll = new ScrollView(context);
+        scroll.setFocusable(NOT_FOCUSABLE);
         scroll.setDescendantFocusability(FOCUS_BLOCK_DESCENDANTS);
-        panel.addView(scroll, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
+        scroll.setScrollbarFadingEnabled(false);
+        scrollContent = new BoxLayer(context);
+        scroll.addView(scrollContent, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
-        FlowLayout flow = new FlowLayout(getContext(), dp(4));
-        scroll.addView(flow, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
-
-        flow.addView(iconButton(R.drawable.fd_keyboard, R.string.fd_tb_keyboard, Action.KEYBOARD));
-        flow.addView(modifierButton(Modifier.CTRL, R.string.fd_tb_ctrl));
-        flow.addView(modifierButton(Modifier.ALT, R.string.fd_tb_alt));
-        flow.addView(modifierButton(Modifier.SHIFT, R.string.fd_tb_shift));
-        flow.addView(modifierButton(Modifier.WIN, R.string.fd_tb_win));
-        flow.addView(textButton(R.string.fd_tb_hangul, R.string.fd_tb_hangul_desc, Action.HANGUL));
-        flow.addView(textButton(R.string.fd_tb_esc, R.string.fd_tb_esc, Action.ESC));
-        flow.addView(textButton(R.string.fd_tb_tab, R.string.fd_tb_tab, Action.TAB));
-        flow.addView(textButton(R.string.fd_tb_del, R.string.fd_tb_del_desc, Action.DEL));
-        flow.addView(iconButton(R.drawable.fd_arrow_left, R.string.fd_tb_left, Action.LEFT));
-        flow.addView(iconButton(R.drawable.fd_arrow_down, R.string.fd_tb_down, Action.DOWN));
-        flow.addView(iconButton(R.drawable.fd_arrow_up, R.string.fd_tb_up, Action.UP));
-        flow.addView(iconButton(R.drawable.fd_arrow_right, R.string.fd_tb_right, Action.RIGHT));
-        flow.addView(textButton(R.string.fd_tb_copy, R.string.fd_tb_copy_desc, Action.COPY));
-        flow.addView(textButton(R.string.fd_tb_paste, R.string.fd_tb_paste_desc, Action.PASTE));
-        flow.addView(textButton(R.string.fd_tb_undo, R.string.fd_tb_undo_desc, Action.UNDO));
-        flow.addView(textButton(R.string.fd_tb_alt_tab, R.string.fd_tb_alt_tab_desc, Action.ALT_TAB));
-        flow.addView(textButton(R.string.fd_tb_task_view, R.string.fd_tb_task_view, Action.TASK_VIEW));
-        touchModeButton = textButton(R.string.fd_tb_direct, R.string.fd_tb_direct_desc, Action.TOUCH_MODE);
-        flow.addView(touchModeButton);
-        flow.addView(textButton(R.string.fd_tb_zoom_reset, R.string.fd_tb_zoom_reset_desc, Action.ZOOM_RESET));
-        qualityButton = textButton(R.string.fd_tb_quality, R.string.fd_tb_quality, Action.QUALITY);
-        flow.addView(qualityButton);
-        flow.addView(textButton(R.string.fd_tb_refit, R.string.fd_tb_refit_desc, Action.REFIT));
-        TextView disconnect = textButton(R.string.fd_tb_disconnect, R.string.fd_tb_disconnect, Action.DISCONNECT);
-        disconnect.setTextColor(DANGER_TEXT_COLOR);
-        flow.addView(disconnect);
-
-        // 접기 버튼은 스크롤 밖에 두어 항상 누를 수 있게 한다.
-        ImageView close = new ImageView(getContext());
-        close.setImageResource(R.drawable.fd_collapse);
-        close.setScaleType(ImageView.ScaleType.CENTER);
-        prepareButton(close, R.string.fd_tb_collapse);
-        close.setOnClickListener(v -> setCollapsed(true));
-        LinearLayout.LayoutParams closeLp = new LinearLayout.LayoutParams(dp(44), dp(44));
-        closeLp.leftMargin = dp(4);
-        panel.addView(close, closeLp);
-
-        bottomArea.addView(panel, new LinearLayout.LayoutParams(
-                LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+        notice = new TextView(context);
+        FdUi.text(notice, 14f, R.color.fd_text);
+        notice.setGravity(Gravity.CENTER);
+        notice.setBackgroundResource(R.drawable.fd_notice);
+        notice.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
+        notice.setVisibility(GONE);
+        addView(notice, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.CENTER_HORIZONTAL));
     }
 
-    private TextView textButton(int text, int description, Action action) {
-        TextView button = textKey(text, description);
-        button.setOnClickListener(v -> listener.onAction(action));
-        return button;
+    private SlotView slot(ToolLayout.Key key) {
+        SlotView view = slots.get(key);
+        if (view == null) {
+            view = new SlotView(getContext(), key, paint);
+            slots.put(key, view);
+            connect(view);
+        }
+        return view;
     }
 
-    private View modifierButton(Modifier modifier, int text) {
-        TextView button = textKey(text, text);
-        button.setOnClickListener(v -> setModifier(modifier, !isActive(modifier)));
-        modifierButtons.put(modifier, button);
-        return button;
+    private void connect(SlotView view) {
+        ToolLayout.Key key = view.key;
+        switch (key) {
+            case LEFT_CLICK:
+            case RIGHT_CLICK:
+                boolean right = key == ToolLayout.Key.RIGHT_CLICK;
+                view.setHold(new SlotView.Hold() {
+                    @Override
+                    public void down() {
+                        listener.onPadButton(right, true, false);
+                    }
+
+                    @Override
+                    public void up(boolean canceled) {
+                        listener.onPadButton(right, false, canceled);
+                    }
+                });
+                return;
+            case FLIP:
+                view.setOnClickListener(v -> {
+                    front = !front;
+                    relayout();
+                });
+                return;
+            case PLACE:
+                view.setOnClickListener(v -> showPlaceSheet());
+                return;
+            case OFF:
+                view.setOnClickListener(v -> showDisconnectSheet());
+                return;
+            case NOW:
+                view.setOnClickListener(v -> {
+                    if (SystemClock.uptimeMillis() - nowChangedAt >= NowSlotRule.SETTLE_MS) {
+                        act(nowAction());
+                    }
+                });
+                return;
+            default:
+                break;
+        }
+        Modifier modifier = modifierOf(key);
+        if (modifier != null) {
+            view.setOnClickListener(v -> setModifier(modifier, !isActive(modifier)));
+            return;
+        }
+        Action action = actionOf(key);
+        view.setOnClickListener(v -> act(action));
+        if (isRepeating(key)) {
+            view.setRepeat(new SlotView.Repeat() {
+                @Override
+                public void tick() {
+                    listener.onRepeat(true);
+                    act(action);
+                }
+
+                @Override
+                public void end() {
+                    listener.onRepeat(false);
+                }
+            });
+        }
     }
 
-    private TextView textKey(int text, int description) {
-        TextView button = new TextView(getContext());
-        button.setText(text);
-        button.setTextColor(Color.WHITE);
-        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        button.setGravity(Gravity.CENTER);
-        button.setMaxLines(1);
-        button.setEllipsize(TextUtils.TruncateAt.END);
-        button.setPadding(dp(10), dp(6), dp(10), dp(6));
-        prepareButton(button, description);
-        return button;
+    private void act(Action action) {
+        if (action == Action.COPY) {
+            copied = true;
+            selected = false;
+        } else if (action == Action.PASTE) {
+            copied = false;
+        } else if (action == Action.ALT_TAB) {
+            selected = false;
+        }
+        listener.onAction(action);
+        refresh();
     }
 
-    private View iconButton(int icon, int description, Action action) {
-        ImageView button = new ImageView(getContext());
-        button.setImageResource(icon);
-        button.setScaleType(ImageView.ScaleType.CENTER);
-        prepareButton(button, description);
-        button.setOnClickListener(v -> listener.onAction(action));
-        return button;
+    private static boolean isRepeating(ToolLayout.Key key) {
+        switch (key) {
+            case LEFT:
+            case RIGHT:
+            case UP:
+            case DOWN:
+            case DEL:
+                return true;
+            default:
+                return false;
+        }
     }
 
-    private void prepareButton(View button, int description) {
-        button.setMinimumWidth(dp(48));
-        button.setMinimumHeight(dp(44));
-        button.setBackgroundResource(R.drawable.fd_key_bg);
-        button.setContentDescription(getContext().getString(description));
-        button.setClickable(true);
-        button.setFocusable(View.NOT_FOCUSABLE);
+    private static Modifier modifierOf(ToolLayout.Key key) {
+        switch (key) {
+            case CTRL: return Modifier.CTRL;
+            case ALT: return Modifier.ALT;
+            case SHIFT: return Modifier.SHIFT;
+            case WIN: return Modifier.WIN;
+            default: return null;
+        }
+    }
+
+    private static Action actionOf(ToolLayout.Key key) {
+        switch (key) {
+            case KEYBOARD: return Action.KEYBOARD;
+            case UNDO: return Action.UNDO;
+            case COPY: return Action.COPY;
+            case PASTE: return Action.PASTE;
+            case TASK: return Action.TASK_VIEW;
+            case ESC: return Action.ESC;
+            case TAB: return Action.TAB;
+            case DEL: return Action.DEL;
+            case HANGUL: return Action.HANGUL;
+            case LEFT: return Action.LEFT;
+            case RIGHT: return Action.RIGHT;
+            case UP: return Action.UP;
+            case DOWN: return Action.DOWN;
+            case TOUCH: return Action.TOUCH_MODE;
+            case ZOOM: return Action.ZOOM_RESET;
+            case QUALITY: return Action.QUALITY;
+            case REFIT: return Action.REFIT;
+            default: throw new IllegalArgumentException(key.name());
+        }
+    }
+
+    private Action nowAction() {
+        switch (nowTool) {
+            case UNDO: return Action.UNDO;
+            case COPY: return Action.COPY;
+            case PASTE: return Action.PASTE;
+            case ZOOM: return Action.ZOOM_RESET;
+            case TASK: return Action.TASK_VIEW;
+            default: return Action.ALT_TAB;
+        }
     }
 
     private void setModifier(Modifier modifier, boolean on) {
         boolean changed = on ? active.add(modifier) : active.remove(modifier);
         if (changed) {
-            showModifier(modifier);
+            // 큰 글자에서는 켜진 개수에 따라 손잡이 높이가 달라진다.
+            relayout();
             listener.onModifierChanged(modifier, on);
         }
     }
 
-    private void showModifier(Modifier modifier) {
-        View button = modifierButtons.get(modifier);
-        boolean on = isActive(modifier);
-        button.setSelected(on);
-        button.setStateDescription(getContext().getString(on ? R.string.fd_tb_on : R.string.fd_tb_off));
-        // 막대를 접어도 조합키가 켜져 있음을 알 수 있게 손잡이 색도 바꾼다.
-        handle.setSelected(hasActiveModifiers());
+    // ---- 모습 ----
+
+    /** 자리는 그대로 두고 그림, 색, 이름만 맞춘다. */
+    private void refresh() {
+        if (layout == null) {
+            return;
+        }
+        updateNowTool();
+        for (ToolLayout.Cell cell : layout.cells) {
+            if (cell.key != ToolLayout.Key.HANDLE) {
+                show(slot(cell.key), cell.box);
+            }
+        }
+        for (ToolLayout.Cell cell : layout.scrollCells) {
+            show(slot(cell.key), cell.box);
+        }
+        showHandle();
+        showStatus();
+    }
+
+    private void updateNowTool() {
+        NowSlotRule.Tool tool = NowSlotRule.choose(nowMode, shape, open || shape == ToolLayout.Shape.FOLD,
+                selected, copied, zoom > 1f, layout.keyboardShown);
+        if (tool != nowTool) {
+            if (nowTool != null) {
+                nowChangedAt = SystemClock.uptimeMillis();
+                SlotView view = slots.get(ToolLayout.Key.NOW);
+                if (view != null) {
+                    appear(view, 0.92f, 0.3f);
+                }
+            }
+            nowTool = tool;
+        }
+    }
+
+    private int bars() {
+        return link == Link.OK ? 3 : link == Link.WEAK ? 1 : 0;
+    }
+
+    private String linkText() {
+        return string(link == Link.OK ? R.string.fd_st_connected
+                : link == Link.WEAK ? R.string.fd_st_weak : R.string.fd_st_busy);
+    }
+
+    private int touchIcon() {
+        return trackpadMode ? R.drawable.fdi_pad : R.drawable.fdi_tap;
+    }
+
+    private String touchText() {
+        return string(trackpadMode ? R.string.fd_mode_trackpad : R.string.fd_mode_touch);
+    }
+
+    private int qualityIcon() {
+        return quality == Quality.HIGH ? R.drawable.fdi_gem
+                : quality == Quality.SAVER ? R.drawable.fdi_leaf : R.drawable.fdi_gauge;
+    }
+
+    private String qualityText() {
+        return qualityFixed ? string(R.string.fd_st_quality_fixed)
+                : string(R.string.fd_tb_quality_value, string(quality == Quality.HIGH ? R.string.fd_quality_high
+                : quality == Quality.SAVER ? R.string.fd_quality_saver : R.string.fd_quality_auto));
+    }
+
+    private void show(SlotView view, ToolLayout.Box box) {
+        boolean big = layout.big;
+        float size = big ? 34f : box.h < 62f ? 24f : 30f;
+        float arrow = big ? 32f : 22f;
+        int accent = paint.color(R.color.fd_accent);
+        int text = paint.color(R.color.fd_text);
+        Modifier modifier = modifierOf(view.key);
+        if (modifier != null) {
+            boolean on = isActive(modifier);
+            view.style(on ? R.drawable.fd_slot_on : R.drawable.fd_slot);
+            view.setLit(on);
+            view.setSelected(on);
+            view.setStateDescription(string(on ? R.string.fd_tb_on : R.string.fd_tb_off));
+        }
+        switch (view.key) {
+            case NOW: {
+                boolean auto = NowSlotRule.AUTO.equals(nowMode) && !open && shape != ToolLayout.Shape.FOLD;
+                view.style(auto ? R.drawable.fd_slot_now : R.drawable.fd_slot);
+                switch (nowTool) {
+                    case UNDO:
+                        icon(view, R.drawable.fdi_undo, size, accent, R.string.fd_tb_undo_desc, R.string.fd_tb_undo);
+                        break;
+                    case COPY:
+                        icon(view, R.drawable.fdi_copy, size, accent, R.string.fd_tb_copy_desc, R.string.fd_tb_copy);
+                        break;
+                    case PASTE:
+                        icon(view, R.drawable.fdi_paste, size, accent, R.string.fd_tb_paste_desc, R.string.fd_tb_paste);
+                        break;
+                    case ZOOM:
+                        icon(view, R.drawable.fdi_zoom, size, accent, R.string.fd_st_zoom, R.string.fd_st_zoom);
+                        break;
+                    case TASK:
+                        icon(view, R.drawable.fdi_task, size, accent, R.string.fd_tb_task_view, R.string.fd_tb_task_view);
+                        break;
+                    default:
+                        icon(view, R.drawable.fdi_swap, size, accent, R.string.fd_tb_alt_tab_desc, R.string.fd_tb_alt_tab_desc);
+                        break;
+                }
+                break;
+            }
+            case KEYBOARD: {
+                String name = string(layout.keyboardShown ? R.string.fd_st_kb_close : R.string.fd_st_kb_open);
+                if (preview.isEmpty()) {
+                    view.showIcon(layout.keyboardShown ? R.drawable.fdi_kbdx : R.drawable.fdi_kbd,
+                            big ? 34f : 26f, accent);
+                    view.name(foldBand() && big ? name + ", " + linkText() : name, name);
+                } else {
+                    view.showComposing(preview, big ? 36f : 28f);
+                    view.name(string(R.string.fd_st_composing, name, preview), name);
+                }
+                view.setBars(foldBand() && big ? bars() : -1, true);
+                break;
+            }
+            case FLIP:
+                view.style(R.drawable.fd_slot_flip);
+                view.showIcon(front ? R.drawable.fdi_dots : R.drawable.fdi_key, size, paint.color(R.color.fd_busy));
+                view.name(string(front ? R.string.fd_st_more_desc : R.string.fd_st_keys),
+                        string(front ? R.string.fd_st_more : R.string.fd_st_keys));
+                break;
+            case UNDO:
+                icon(view, R.drawable.fdi_undo, size, accent, R.string.fd_tb_undo_desc, R.string.fd_tb_undo);
+                break;
+            case COPY:
+                icon(view, R.drawable.fdi_copy, size, accent, R.string.fd_tb_copy_desc, R.string.fd_tb_copy);
+                break;
+            case PASTE:
+                icon(view, R.drawable.fdi_paste, size, accent, R.string.fd_tb_paste_desc, R.string.fd_tb_paste);
+                break;
+            case TAB:
+                icon(view, R.drawable.fdi_tab, size, accent, R.string.fd_tb_tab, R.string.fd_tb_tab);
+                break;
+            case HANGUL:
+                icon(view, R.drawable.fdi_lang, size, accent, R.string.fd_tb_hangul_desc, R.string.fd_tb_hangul);
+                break;
+            case DEL:
+                icon(view, R.drawable.fdi_del, size, accent, R.string.fd_tb_del_desc, 0);
+                break;
+            case LEFT:
+                icon(view, R.drawable.fdi_left, arrow, text, R.string.fd_tb_left, 0);
+                break;
+            case RIGHT:
+                icon(view, R.drawable.fdi_right, arrow, text, R.string.fd_tb_right, 0);
+                break;
+            case UP:
+                icon(view, R.drawable.fdi_up, arrow, text, R.string.fd_tb_up, 0);
+                break;
+            case DOWN:
+                icon(view, R.drawable.fdi_down, arrow, text, R.string.fd_tb_down, 0);
+                break;
+            case SHIFT:
+                icon(view, R.drawable.fdi_shift, size, view.isSelected() ? Color.WHITE : accent,
+                        R.string.fd_tb_shift, R.string.fd_tb_shift);
+                break;
+            case WIN:
+                icon(view, R.drawable.fdi_win, size, view.isSelected() ? Color.WHITE : accent,
+                        R.string.fd_tb_win, R.string.fd_tb_win);
+                break;
+            case CTRL:
+                cap(view, R.string.fd_tb_ctrl);
+                break;
+            case ALT:
+                cap(view, R.string.fd_tb_alt);
+                break;
+            case ESC:
+                cap(view, R.string.fd_tb_esc);
+                break;
+            case TASK:
+                view.style(R.drawable.fd_slot_view);
+                icon(view, R.drawable.fdi_task, size, ToolPaint.VIEW_ICON, R.string.fd_tb_task_view, R.string.fd_tb_task_view);
+                break;
+            case PLACE:
+                view.style(R.drawable.fd_slot_view);
+                icon(view, R.drawable.fdi_move, size, ToolPaint.VIEW_ICON, R.string.fd_st_place, R.string.fd_st_place);
+                break;
+            case REFIT:
+                view.style(R.drawable.fd_slot_view);
+                icon(view, R.drawable.fdi_fit, size, ToolPaint.VIEW_ICON, R.string.fd_tb_refit_desc, R.string.fd_st_refit);
+                break;
+            case TOUCH: {
+                view.style(R.drawable.fd_slot_view);
+                view.showIcon(touchIcon(), size, ToolPaint.VIEW_ICON);
+                String name = string(R.string.fd_st_touch, touchText());
+                view.name(name, name);
+                break;
+            }
+            case QUALITY:
+                view.style(R.drawable.fd_slot_view);
+                view.showIcon(qualityIcon(), size,
+                        qualityFixed ? paint.color(R.color.fd_slot_disabled) : ToolPaint.VIEW_ICON);
+                view.name(qualityText(), qualityText());
+                break;
+            case ZOOM: {
+                boolean zoomed = zoom > 1f;
+                view.style(R.drawable.fd_slot_view);
+                view.showIcon(R.drawable.fdi_zoom, size,
+                        zoomed ? ToolPaint.VIEW_ICON : paint.color(R.color.fd_slot_disabled));
+                view.name(zoomed ? string(R.string.fd_st_zoom_now, zoom) : string(R.string.fd_st_zoom_none),
+                        string(R.string.fd_st_zoom));
+                break;
+            }
+            case OFF: {
+                boolean showLink = foldBand() && !big;
+                view.style(R.drawable.fd_slot_stop);
+                view.showIcon(R.drawable.fdi_exit, 24f == size || showLink ? 24f : size, paint.color(R.color.fd_bad));
+                view.setBars(showLink ? bars() : -1, false);
+                String name = string(R.string.fd_tb_disconnect);
+                view.name(showLink ? name + ", " + linkText() : name, name);
+                break;
+            }
+            case LEFT_CLICK:
+                icon(view, R.drawable.fdi_mouse_left, size, accent, R.string.fd_st_left_click, 0);
+                break;
+            case RIGHT_CLICK:
+                icon(view, R.drawable.fdi_mouse_right, size, accent, R.string.fd_st_right_click, 0);
+                break;
+            default:
+                break;
+        }
+    }
+
+    /** 펼친 폴드에서 키보드 위 한 띠로 모인 상태. */
+    private boolean foldBand() {
+        return shape == ToolLayout.Shape.FOLD && layout.keyboardShown;
+    }
+
+    private void icon(SlotView view, int icon, float size, int color, int description, int tooltip) {
+        view.showIcon(icon, size, color);
+        view.name(string(description), tooltip == 0 ? null : string(tooltip));
+    }
+
+    private void cap(SlotView view, int text) {
+        float size = layout.big ? 23f : shape != ToolLayout.Shape.FOLD ? 14f : layout.keyboardShown ? 15f : 17f;
+        view.showText(string(text), size, view.isSelected() ? Color.WHITE : paint.color(R.color.fd_text));
+        view.name(string(text), null);
+    }
+
+    private List<String> modifierNames() {
+        List<String> names = new ArrayList<>();
+        for (Modifier m : active) {
+            names.add(string(m == Modifier.CTRL ? R.string.fd_tb_ctrl : m == Modifier.ALT ? R.string.fd_tb_alt
+                    : m == Modifier.SHIFT ? R.string.fd_tb_shift : R.string.fd_tb_win));
+        }
+        return names;
+    }
+
+    private void showHandle() {
+        List<String> names = modifierNames();
+        handle.show(open != layout.right, layout.right, layout.big, bars(), touchIcon(), qualityIcon(), names);
+        String description = string(R.string.fd_st_handle_desc,
+                string(open ? R.string.fd_st_close : R.string.fd_st_open), linkText(), qualityText(), touchText());
+        if (!names.isEmpty()) {
+            description += ", " + string(R.string.fd_st_mods_on, TextUtils.join(", ", names));
+        }
+        if (!description.contentEquals(handle.getContentDescription() == null ? "" : handle.getContentDescription())) {
+            handle.setContentDescription(description);
+        }
+    }
+
+    private void showStatus() {
+        List<String> names = modifierNames();
+        String extra = !names.isEmpty() ? string(R.string.fd_st_mods_on, TextUtils.join("+", names))
+                : zoom > 1f ? string(R.string.fd_st_zoomed, zoom) : "";
+        status.show(layout.statusRow, layout.big, builtFontScale, linkText(),
+                paint.color(link == Link.OK ? R.color.fd_ok : link == Link.WEAK ? R.color.fd_warn : R.color.fd_busy),
+                paint.color(link == Link.OK ? R.color.fd_ok_bg : link == Link.WEAK ? R.color.fd_warn_bg : R.color.fd_busy_bg),
+                touchIcon(), qualityIcon(), extra);
+    }
+
+    private String string(int res, Object... args) {
+        return args.length == 0 ? getContext().getString(res) : getContext().getString(res, args);
+    }
+
+    private void appear(View view, float scale, float alpha) {
+        view.setAlpha(alpha);
+        view.setScaleX(scale);
+        view.setScaleY(scale);
+        view.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(ANIMATION_MS).setInterpolator(EASE);
     }
 
     // ---- 배치 ----
 
-    @Override
-    protected void onConfigurationChanged(Configuration newConfig) {
-        super.onConfigurationChanged(newConfig);
-        // 스트림 액티비티는 글자 크기 변경에 다시 만들어지지 않으므로 여기서 크기를 새로 계산한다.
-        if (newConfig.fontScale != builtFontScale || newConfig.densityDpi != builtDensityDpi) {
-            build();
+    private void relayout() {
+        relayout(getWidth(), getHeight(), true);
+    }
+
+    private void relayout(int width, int height, boolean notify) {
+        if (width <= 0 || height <= 0) {
+            return;
+        }
+        ToolLayout.Shape newShape = ToolLayout.shapeOf(width / density, height / density);
+        if (newShape != shape) {
+            shape = newShape;
+            open = false;
+            front = true;
+            loadOffset();
+        }
+
+        ToolLayout.Input in = new ToolLayout.Input();
+        in.width = width / density;
+        in.height = height / density;
+        in.safeLeft = safeInsets.left / density;
+        in.safeTop = safeInsets.top / density;
+        in.safeRight = safeInsets.right / density;
+        in.safeBottom = safeInsets.bottom / density;
+        in.keyboard = keyboardInset / density;
+        in.right = isRight();
+        in.offset = offset;
+        in.fontScale = builtFontScale;
+        in.modifiers = active.size();
+        in.open = open;
+        in.front = front;
+        boolean first = layout == null;
+        layout = ToolLayout.compute(in);
+
+        List<View> kept = new ArrayList<>();
+        for (ToolLayout.Cell cell : layout.cells) {
+            View view = cell.key == ToolLayout.Key.HANDLE ? handle : slot(cell.key);
+            kept.add(view);
+            if (tools.place(view, px(cell.box)) && !first) {
+                appear(view, 0.95f, 0f);
+            }
+        }
+        List<View> scrolled = new ArrayList<>();
+        for (ToolLayout.Cell cell : layout.scrollCells) {
+            View view = slot(cell.key);
+            scrolled.add(view);
+            scrollContent.place(view, px(cell.box));
+        }
+        scrollContent.setContentHeight(Math.round(layout.scrollContentHeight * density));
+        scrollContent.retain(scrolled);
+        if (layout.scroll != null) {
+            kept.add(scroll);
+            if (tools.place(scroll, px(layout.scroll))) {
+                scroll.scrollTo(0, 0);
+            }
+        }
+        if (layout.pad != null) {
+            kept.add(pad);
+            Rect box = px(layout.pad);
+            box.inset(dp(3), dp(3));
+            tools.place(pad, box);
+        }
+        if (layout.status != null) {
+            kept.add(status);
+            tools.place(status, px(layout.status));
+        }
+        tools.retain(kept);
+        handle.setExcludeGestures(layout.strip != null);
+        refresh();
+        applyOverdrag();
+        tools.invalidate();
+        placeNotice();
+        if (sheet != null) {
+            sheet.requestLayout();
+        }
+        if (notify) {
+            notifyVideoLayout();
         }
     }
 
-    @Override
-    public WindowInsets onApplyWindowInsets(WindowInsets insets) {
-        Insets safe = insets.getInsets(
-                WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-        if (!safe.equals(safeInsets)) {
-            safeInsets = safe;
-            requestLayout();
+    private void notifyVideoLayout() {
+        if (layout == null || dragging) {
+            return; // 끄는 동안에는 띠만 따라 움직이고 영상은 놓을 때 한 번 맞춘다.
         }
-        return insets;
+        boolean typingBehindStrip = layout.keyboardShown && layout.strip != null && !layout.right;
+        listener.onVideoLayout(px(layout.view), Math.round(layout.bottomInset * density),
+                typingBehindStrip ? Math.round(layout.strip.right() * density) : 0);
+    }
+
+    private Rect px(ToolLayout.Box box) {
+        return new Rect(Math.round(box.x * density), Math.round(box.y * density),
+                Math.round(box.right() * density), Math.round(box.bottom() * density));
+    }
+
+    private int dp(float value) {
+        return Math.round(value * density);
     }
 
     @Override
-    protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-        int bottom = bottomObstruction();
-        int visible = Math.max(0, MeasureSpec.getSize(heightMeasureSpec) - bottom - safeInsets.top);
-        // 보통은 화면 절반까지. 키보드로 좁아졌으면 버튼 두 줄 높이는 확보한다.
-        int panelLimit = Math.max(visible / 2, Math.min(visible, dp(104)));
-        scroll.setMaxHeight(panelLimit - panel.getPaddingTop() - panel.getPaddingBottom());
-
-        LayoutParams lp = (LayoutParams) bottomArea.getLayoutParams();
-        lp.leftMargin = safeInsets.left;
-        lp.rightMargin = safeInsets.right;
-        lp.bottomMargin = bottom;
-        super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+    protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+        super.onSizeChanged(w, h, oldw, oldh);
+        relayout(w, h, false);
+        // 배치 도중에는 영상 틀을 다시 배치할 수 없다.
+        removeCallbacks(notifyVideo);
+        post(notifyVideo);
     }
 
     @Override
     protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
         super.onLayout(changed, left, top, right, bottom);
-        loadHandlePosition();
-        placeHandle();
+        if (changed) {
+            // onSizeChanged는 자식을 잰 뒤에 불리므로 새 자리로 한 번 더 잰다.
+            int width = MeasureSpec.makeMeasureSpec(right - left, MeasureSpec.EXACTLY);
+            int height = MeasureSpec.makeMeasureSpec(bottom - top, MeasureSpec.EXACTLY);
+            tools.forceLayout();
+            tools.measure(width, height);
+            tools.layout(0, 0, right - left, bottom - top);
+        }
     }
 
-    private int bottomObstruction() {
-        return Math.max(keyboardInset, safeInsets.bottom);
+    @Override
+    protected void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        // 스트림 액티비티는 글자 크기나 화면이 바뀌어도 다시 만들어지지 않으므로 여기서 다시 만든다.
+        if (newConfig.fontScale != builtFontScale || newConfig.densityDpi != builtDensityDpi) {
+            build();
+            layout = null;
+            relayout();
+        }
     }
 
-    private int handleRangeX() {
-        return Math.max(0, getWidth() - safeInsets.left - safeInsets.right - handle.getLayoutParams().width);
+    @Override
+    public WindowInsets onApplyWindowInsets(WindowInsets insets) {
+        Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+        // 막대를 숨겨도 맨 아래는 홈 동작이 먼저 잡는다.
+        int home = insets.getInsets(WindowInsets.Type.mandatorySystemGestures()).bottom;
+        Insets safe = Insets.of(bars.left, bars.top, bars.right, Math.max(bars.bottom, home));
+        setInsets(safe, insets.getInsets(WindowInsets.Type.ime()).bottom);
+        return insets;
     }
 
-    private int handleRangeY() {
-        return Math.max(0, getHeight() - safeInsets.top - bottomObstruction() - handle.getLayoutParams().height);
+    void setInsets(Insets safe, int keyboard) {
+        if (!safe.equals(safeInsets) || keyboard != keyboardInset) {
+            safeInsets = safe;
+            keyboardInset = keyboard;
+            relayout();
+        }
     }
 
-    private void placeHandle() {
-        handle.setTranslationX(safeInsets.left + handleX * handleRangeX());
-        handle.setTranslationY(safeInsets.top + handleY * handleRangeY());
+    // ---- 도구 자리 ----
+
+    private static String deviceOf(ToolLayout.Shape shape) {
+        return shape == ToolLayout.Shape.FOLD ? "fold" : shape == ToolLayout.Shape.TAB ? "tab" : "cover";
     }
 
-    private void moveHandleTo(float x, float y) {
-        int rangeX = handleRangeX();
-        int rangeY = handleRangeY();
-        handleX = rangeX == 0 ? 0 : clamp01((x - safeInsets.left) / rangeX);
-        handleY = rangeY == 0 ? 0 : clamp01((y - safeInsets.top) / rangeY);
-        placeHandle();
+    private boolean isRight() {
+        return "right".equals(prefs.getString("side_" + device, "tab".equals(device) ? "left" : "right"));
     }
 
-    private void loadHandlePosition() {
-        if (getWidth() == 0 || getHeight() == 0) {
+    private String level() {
+        return prefs.getString("height_" + device, "mid");
+    }
+
+    /** 끈 위치는 그때의 높이 설정과 함께 저장한다. 설정에서 높이를 바꾸면 끈 위치는 버린다. */
+    private void loadOffset() {
+        if (shape == null) {
             return;
         }
-        String orientation = getWidth() > getHeight() ? "land" : "port";
-        if (!orientation.equals(loadedOrientation)) {
-            loadedOrientation = orientation;
-            handleX = clamp01(prefs.getFloat(orientation + "_x", DEFAULT_HANDLE_X));
-            handleY = clamp01(prefs.getFloat(orientation + "_y", DEFAULT_HANDLE_Y));
-        }
-    }
-
-    private void saveHandlePosition() {
-        if (loadedOrientation != null) {
-            prefs.edit()
-                    .putFloat(loadedOrientation + "_x", handleX)
-                    .putFloat(loadedOrientation + "_y", handleY)
-                    .apply();
-        }
-    }
-
-    private int dp(float value) {
-        return Math.round(TypedValue.applyDimension(
-                TypedValue.COMPLEX_UNIT_DIP, value, getResources().getDisplayMetrics()));
-    }
-
-    private static float clamp01(float value) {
-        return Math.max(0f, Math.min(1f, value));
-    }
-
-    /** 끌면 옮겨지고 누르면 막대를 펼치는 손잡이. */
-    @SuppressLint("AppCompatCustomView")
-    private final class HandleView extends ImageView {
-        private final int touchSlop;
-        private float downRawX;
-        private float downRawY;
-        private float startX;
-        private float startY;
-        private boolean dragging;
-
-        HandleView(Context context) {
-            super(context);
-            touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
-            setImageResource(R.drawable.fd_handle);
-            setImageTintList(ColorStateList.valueOf(Color.WHITE));
-            setScaleType(ScaleType.CENTER);
-            setBackgroundResource(R.drawable.fd_handle_bg);
-            setContentDescription(context.getString(R.string.fd_tb_expand));
-            setClickable(true);
-            setFocusable(View.NOT_FOCUSABLE);
-            setOnClickListener(v -> setCollapsed(false));
-        }
-
-        @Override
-        public boolean onTouchEvent(MotionEvent event) {
-            switch (event.getActionMasked()) {
-                case MotionEvent.ACTION_DOWN:
-                    downRawX = event.getRawX();
-                    downRawY = event.getRawY();
-                    startX = getTranslationX();
-                    startY = getTranslationY();
-                    dragging = false;
-                    setPressed(true);
-                    return true;
-                case MotionEvent.ACTION_MOVE:
-                    float dx = event.getRawX() - downRawX;
-                    float dy = event.getRawY() - downRawY;
-                    if (!dragging && Math.hypot(dx, dy) > touchSlop) {
-                        dragging = true;
-                    }
-                    if (dragging) {
-                        moveHandleTo(startX + dx, startY + dy);
-                    }
-                    return true;
-                case MotionEvent.ACTION_UP:
-                    setPressed(false);
-                    if (dragging) {
-                        saveHandlePosition();
-                    } else {
-                        performClick();
-                    }
-                    return true;
-                case MotionEvent.ACTION_CANCEL:
-                    setPressed(false);
-                    if (dragging) {
-                        saveHandlePosition();
-                    }
-                    return true;
-                default:
-                    return true;
+        device = deviceOf(shape);
+        String level = level();
+        float step = ToolLayout.levelStep(shape);
+        offset = "top".equals(level) ? -step : "bottom".equals(level) ? step : 0f;
+        dragged = false;
+        String saved = prefs.getString("drag_" + device, "");
+        if (saved.startsWith(level + ":")) {
+            try {
+                offset = Float.parseFloat(saved.substring(level.length() + 1));
+                dragged = true;
+            } catch (NumberFormatException ignored) {
+                // 읽을 수 없으면 높이 설정을 따른다.
             }
         }
+    }
 
-        @Override
-        public boolean performClick() {
-            return super.performClick();
+    private void setPlace(String key, String value) {
+        SharedPreferences.Editor editor = prefs.edit().putString(key + device, value);
+        if (key.startsWith("height")) {
+            editor.remove("drag_" + device);
+        }
+        editor.apply();
+        loadOffset();
+        relayout();
+    }
+
+    private void startDrag() {
+        if (settle != null) {
+            settle.cancel();
+        }
+        dragging = true;
+        dragFromBottom = layout.stripBottom;
+        dragFromOffset = offset;
+    }
+
+    private void drag(float dy) {
+        if (!dragging || layout.stripMin >= layout.stripMax) {
+            return; // 키보드 위 띠와 낮은 창에서는 옮길 자리가 없다.
+        }
+        float wanted = dragFromBottom + dy;
+        float bottom = Math.max(layout.stripMin, Math.min(layout.stripMax, wanted));
+        offset = bottom - layout.stripBase;
+        overdrag = layout.strip != null ? (wanted - bottom) * OVERDRAG : 0f;
+        relayout();
+    }
+
+    private void endDrag(boolean canceled) {
+        if (!dragging) {
+            return;
+        }
+        dragging = false;
+        if (canceled) {
+            offset = dragFromOffset;
+        } else if (offset != dragFromOffset) {
+            dragged = true;
+            prefs.edit().putString("drag_" + device, level() + ":" + offset).apply();
+        }
+        relayout();
+        if (overdrag != 0f) {
+            settle = ValueAnimator.ofFloat(overdrag, 0f).setDuration(ANIMATION_MS);
+            settle.setInterpolator(EASE);
+            settle.addUpdateListener(a -> {
+                overdrag = (float) a.getAnimatedValue();
+                applyOverdrag();
+            });
+            settle.start();
         }
     }
 
-    /** 정한 높이를 넘으면 안쪽이 스크롤되는 뷰. */
-    private static final class LimitedScrollView extends ScrollView {
-        private int maxHeight = Integer.MAX_VALUE;
-
-        LimitedScrollView(Context context) {
-            super(context);
+    private void applyOverdrag() {
+        if (layout.strip == null) {
+            overdrag = 0f;
         }
-
-        /** 부모가 이 뷰를 재기 직전에 부른다. */
-        void setMaxHeight(int px) {
-            int limit = Math.max(0, px);
-            if (limit != maxHeight) {
-                maxHeight = limit;
-                // 측정 중의 requestLayout은 부모로 올라가지 않아도 되며, 캐시된 측정값만 버리면 된다.
-                forceLayout();
-                ((View) getParent()).forceLayout();
-                ((View) getParent().getParent()).forceLayout();
-            }
+        float y = overdrag * density;
+        for (ToolLayout.Cell cell : layout.cells) {
+            (cell.key == ToolLayout.Key.HANDLE ? handle : slot(cell.key)).setTranslationY(y);
         }
+        tools.invalidate();
+    }
 
-        @Override
-        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-            int limit = maxHeight;
-            if (MeasureSpec.getMode(heightMeasureSpec) != MeasureSpec.UNSPECIFIED) {
-                limit = Math.min(limit, MeasureSpec.getSize(heightMeasureSpec));
-            }
-            super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(limit, MeasureSpec.AT_MOST));
+    // ---- 알림과 판 ----
+
+    private void placeNotice() {
+        if (layout == null) {
+            return;
+        }
+        float top = layout.shape != ToolLayout.Shape.FOLD ? safeInsets.top / density + 20f
+                : layout.view.bottom() + (layout.keyboardShown ? 8f : 76f);
+        LayoutParams params = (LayoutParams) notice.getLayoutParams();
+        params.topMargin = dp(top);
+        notice.setMaxWidth(Math.round(getWidth() * 0.86f));
+        notice.setLayoutParams(params);
+    }
+
+    public void showDisconnectSheet() {
+        Context context = getContext();
+        LinearLayout content = sheetContent(R.string.fd_st_off_title);
+        TextView message = new TextView(context);
+        FdUi.text(message, 15f, R.color.fd_text_muted);
+        message.setText(R.string.fd_st_off_msg);
+        content.addView(message, sheetRow(6));
+
+        LinearLayout buttons = new LinearLayout(context);
+        View stay = FdUi.iconButton(context, R.drawable.fdi_left, string(R.string.fd_st_off_stay),
+                R.drawable.fd_btn, R.color.fd_text, 26);
+        stay.setOnClickListener(v -> closeSheet());
+        View off = FdUi.iconButton(context, R.drawable.fdi_exit, string(R.string.fd_tb_disconnect),
+                R.drawable.fd_btn_stop, R.color.fd_bad, 26);
+        off.setOnClickListener(FdUi.guarded(v -> {
+            closeSheet();
+            listener.onAction(Action.DISCONNECT);
+        }));
+        buttons.addView(stay, new LinearLayout.LayoutParams(0, dp(52), 1f));
+        LinearLayout.LayoutParams second = new LinearLayout.LayoutParams(0, dp(52), 1f);
+        second.leftMargin = dp(10);
+        buttons.addView(off, second);
+        content.addView(buttons, sheetRow(16));
+        showSheet(content, R.string.fd_st_off_title, false);
+    }
+
+    private void showPlaceSheet() {
+        boolean tab = shape == ToolLayout.Shape.TAB;
+        boolean fold = shape == ToolLayout.Shape.FOLD;
+        LinearLayout content = sheetContent(R.string.fd_st_place);
+        TextView scope = new TextView(getContext());
+        FdUi.text(scope, 13f, R.color.fd_text_muted);
+        scope.setText(tab ? R.string.fd_st_place_tab : fold ? R.string.fd_st_place_fold : R.string.fd_st_place_phone);
+        content.addView(scope, sheetRow(4));
+
+        content.addView(heading(tab ? R.string.fd_st_side_tab : fold ? R.string.fd_st_side_fold
+                : R.string.fd_st_side), sheetRow(12));
+        boolean right = isRight();
+        content.addView(segment(new int[]{R.drawable.fdi_side_left, R.drawable.fdi_side_right},
+                new int[]{R.string.fd_st_side_left, R.string.fd_st_side_right}, right ? 1 : 0,
+                index -> setPlace("side_", index == 1 ? "right" : "left")), sheetRow(4));
+        if (!fold) {
+            content.addView(heading(R.string.fd_st_level), sheetRow(16));
+            String level = level();
+            int current = dragged ? -1 : "top".equals(level) ? 0 : "bottom".equals(level) ? 2 : 1;
+            content.addView(segment(
+                    new int[]{R.drawable.fdi_top, R.drawable.fdi_mid, R.drawable.fdi_down},
+                    new int[]{R.string.fd_st_level_top, R.string.fd_st_level_mid, R.string.fd_st_level_bottom}, current,
+                    index -> setPlace("height_", index == 0 ? "top" : index == 1 ? "mid" : "bottom")), sheetRow(4));
+        }
+        View done = FdUi.iconButton(getContext(), R.drawable.fdi_check, string(R.string.fd_st_done),
+                R.drawable.fd_btn_primary, android.R.color.white, 26);
+        done.setOnClickListener(v -> closeSheet());
+        LinearLayout.LayoutParams params = sheetRow(16);
+        params.height = dp(52);
+        content.addView(done, params);
+        showSheet(content, R.string.fd_st_place, true);
+    }
+
+    private interface Choice {
+        void onChosen(int index);
+    }
+
+    /** 누르면 바로 적용하고 고른 표시만 옮긴다. */
+    private View segment(int[] icons, int[] names, int current, Choice choice) {
+        LinearLayout group = new LinearLayout(getContext());
+        group.setBackgroundResource(R.drawable.fd_seg);
+        group.setPadding(dp(3), dp(3), dp(3), dp(3));
+        for (int i = 0; i < icons.length; i++) {
+            int index = i;
+            ImageView item = FdUi.iconButton(getContext(), icons[i], string(names[i]), R.drawable.fd_seg_item,
+                    R.color.fd_text, 26);
+            item.setSelected(i == current);
+            item.setStateDescription(string(i == current ? R.string.fd_st_selected : R.string.fd_st_not_selected));
+            item.setOnClickListener(v -> {
+                for (int j = 0; j < group.getChildCount(); j++) {
+                    View other = group.getChildAt(j);
+                    other.setSelected(j == index);
+                    other.setStateDescription(string(j == index
+                            ? R.string.fd_st_selected : R.string.fd_st_not_selected));
+                }
+                choice.onChosen(index);
+            });
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp(48), 1f);
+            params.leftMargin = i == 0 ? 0 : dp(4);
+            group.addView(item, params);
+        }
+        return group;
+    }
+
+    private TextView heading(int text) {
+        TextView view = new TextView(getContext());
+        FdUi.text(view, 13f, R.color.fd_accent);
+        view.setText(text);
+        view.setAccessibilityHeading(true);
+        return view;
+    }
+
+    private LinearLayout sheetContent(int title) {
+        LinearLayout content = new LinearLayout(getContext());
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(20), dp(20), dp(20), dp(18));
+        TextView view = new TextView(getContext());
+        FdUi.text(view, 19f, R.color.fd_text);
+        view.setText(title);
+        view.setAccessibilityHeading(true);
+        content.addView(view);
+        return content;
+    }
+
+    private LinearLayout.LayoutParams sheetRow(float topMargin) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+        params.topMargin = dp(topMargin);
+        return params;
+    }
+
+    private void showSheet(View content, int title, boolean place) {
+        if (sheet != null) {
+            removeView(sheet);
+        }
+        // 키보드는 판을 가린다.
+        listener.onHideKeyboard();
+        sheetIsPlace = place;
+        sheetCard = new ScrollView(getContext());
+        sheetCard.setBackgroundResource(R.drawable.fd_sheet);
+        sheetCard.setClickable(true);
+        sheetCard.setFocusable(NOT_FOCUSABLE);
+        sheetCard.setDescendantFocusability(FOCUS_BLOCK_DESCENDANTS);
+        sheetCard.addView(content);
+        sheetCard.setAccessibilityPaneTitle(string(title));
+
+        sheet = new SheetLayer(getContext());
+        sheet.addView(sheetCard);
+        addView(sheet, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        tools.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        sheet.setAlpha(0f);
+        sheet.animate().alpha(1f).setDuration(ANIMATION_MS);
+        sheetCard.setTranslationY(16f * density);
+        sheetCard.animate().translationY(0f).setDuration(ANIMATION_MS).setInterpolator(EASE);
+    }
+
+    private void closeSheet() {
+        if (sheet != null) {
+            removeView(sheet);
+            sheet = null;
+            sheetCard = null;
+            tools.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_AUTO);
         }
     }
 
-    /** 폭이 모자라면 다음 줄로 감고, 남는 폭은 그 줄의 버튼에 고르게 나눈다. */
-    private static final class FlowLayout extends ViewGroup {
-        private final int gap;
+    boolean isPlaceSheetShown() {
+        return sheet != null && sheetIsPlace;
+    }
 
-        FlowLayout(Context context, int gap) {
+    boolean isDisconnectSheetShown() {
+        return sheet != null && !sheetIsPlace;
+    }
+
+    /** 뒤를 어둡게 덮고, 판을 도구 가까이에 놓는다. 밖을 누르면 닫힌다. */
+    private final class SheetLayer extends FrameLayout {
+        SheetLayer(Context context) {
             super(context);
-            this.gap = gap;
+            setBackgroundColor(context.getColor(R.color.fd_scrim));
+            setFocusable(NOT_FOCUSABLE);
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+            setOnClickListener(v -> closeSheet());
         }
 
         @Override
         protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
             int width = MeasureSpec.getSize(widthMeasureSpec);
-            int childWidth = MeasureSpec.makeMeasureSpec(width, MeasureSpec.AT_MOST);
-            int childHeight = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED);
-            for (int i = 0; i < getChildCount(); i++) {
-                getChildAt(i).measure(childWidth, childHeight);
+            int height = MeasureSpec.getSize(heightMeasureSpec);
+            boolean fold = shape == ToolLayout.Shape.FOLD;
+            float limit = shape == ToolLayout.Shape.PHONE ? 460f : shape == ToolLayout.Shape.TAB ? 420f : 370f;
+            if (layout.big && shape != ToolLayout.Shape.PHONE) {
+                limit = 600f;
             }
-
-            int y = 0;
-            for (int start = 0; start < getChildCount(); ) {
-                int end = rowEnd(start, width);
-                int rowHeight = rowHeight(start, end);
-                boolean lastRow = end == getChildCount();
-                int extra = lastRow ? 0 : (width - rowWidth(start, end)) / (end - start);
-                for (int i = start; i < end; i++) {
-                    View child = getChildAt(i);
-                    child.measure(
-                            MeasureSpec.makeMeasureSpec(child.getMeasuredWidth() + extra, MeasureSpec.EXACTLY),
-                            MeasureSpec.makeMeasureSpec(rowHeight, MeasureSpec.EXACTLY));
-                }
-                y += rowHeight + (lastRow ? 0 : gap);
-                start = end;
+            int bottom = Math.max(safeInsets.bottom, keyboardInset);
+            LayoutParams params = (LayoutParams) sheetCard.getLayoutParams();
+            params.gravity = (fold ? Gravity.TOP : Gravity.BOTTOM) | (shape == ToolLayout.Shape.PHONE
+                    ? Gravity.CENTER_HORIZONTAL : layout.right ? Gravity.RIGHT : Gravity.LEFT);
+            int side = dp(shape == ToolLayout.Shape.PHONE ? 10 : 14);
+            params.leftMargin = safeInsets.left + side;
+            params.rightMargin = safeInsets.right + side;
+            // 펼침에서는 PC 화면을 가리지 않게 아래쪽에 놓는다.
+            params.topMargin = fold ? dp(layout.view.bottom() + 12f) : safeInsets.top + dp(10);
+            params.bottomMargin = bottom + dp(10);
+            params.width = Math.min(width - params.leftMargin - params.rightMargin, dp(limit));
+            int room = height - params.topMargin - params.bottomMargin;
+            if (room < dp(140)) {
+                params.gravity = params.gravity & ~Gravity.TOP | Gravity.BOTTOM;
+                params.topMargin = safeInsets.top;
+                room = height - params.topMargin - params.bottomMargin;
             }
-            setMeasuredDimension(width, y);
+            params.height = LayoutParams.WRAP_CONTENT;
+            sheetCard.measure(MeasureSpec.makeMeasureSpec(params.width, MeasureSpec.EXACTLY),
+                    MeasureSpec.makeMeasureSpec(Math.max(0, room), MeasureSpec.AT_MOST));
+            params.height = sheetCard.getMeasuredHeight();
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec);
         }
 
         @Override
-        protected void onLayout(boolean changed, int l, int t, int r, int b) {
-            int width = r - l;
-            int y = 0;
-            for (int start = 0; start < getChildCount(); ) {
-                int end = rowEnd(start, width);
-                int x = 0;
-                for (int i = start; i < end; i++) {
-                    View child = getChildAt(i);
-                    child.layout(x, y, x + child.getMeasuredWidth(), y + child.getMeasuredHeight());
-                    x += child.getMeasuredWidth() + gap;
-                }
-                y += rowHeight(start, end) + gap;
-                start = end;
-            }
-        }
-
-        /** start에서 시작하는 줄의 끝(포함하지 않음). 한 줄에 적어도 하나는 넣는다. */
-        private int rowEnd(int start, int width) {
-            int used = getChildAt(start).getMeasuredWidth();
-            int end = start + 1;
-            while (end < getChildCount()) {
-                used += gap + getChildAt(end).getMeasuredWidth();
-                if (used > width) {
-                    break;
-                }
-                end++;
-            }
-            return end;
-        }
-
-        private int rowWidth(int start, int end) {
-            int total = gap * (end - start - 1);
-            for (int i = start; i < end; i++) {
-                total += getChildAt(i).getMeasuredWidth();
-            }
-            return total;
-        }
-
-        private int rowHeight(int start, int end) {
-            int height = 0;
-            for (int i = start; i < end; i++) {
-                height = Math.max(height, getChildAt(i).getMeasuredHeight());
-            }
-            return height;
-        }
-
-        @Override
-        public boolean shouldDelayChildPressedState() {
+        public boolean onHoverEvent(MotionEvent event) {
             return true;
+        }
+
+        @Override
+        public boolean onGenericMotionEvent(MotionEvent event) {
+            return true;
+        }
+    }
+
+    /** 도구가 놓이는 층. 도구 바탕을 그리고, 바탕을 누르면 PC로 새지 않게 여기서 소비한다. */
+    private final class ToolsLayer extends BoxLayer {
+        private final Paint fill = new Paint();
+        private final Drawable stripBackground;
+
+        ToolsLayer(Context context) {
+            super(context);
+            stripBackground = context.getDrawable(R.drawable.fd_strip);
+            setWillNotDraw(false);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            if (layout == null) {
+                return;
+            }
+            fill.setColor(getContext().getColor(R.color.fd_bg));
+            fill.setStyle(Paint.Style.FILL);
+            if (layout.opaque) {
+                Rect view = px(layout.view);
+                canvas.drawRect(0, 0, getWidth(), view.top, fill);
+                canvas.drawRect(0, view.bottom, getWidth(), getHeight(), fill);
+                canvas.drawRect(0, view.top, view.left, view.bottom, fill);
+                canvas.drawRect(view.right, view.top, getWidth(), view.bottom, fill);
+            }
+            for (ToolLayout.Box plate : layout.plates) {
+                canvas.drawRect(px(plate), fill);
+            }
+            if (layout.opaque) {
+                // PC 화면과 도구의 경계.
+                fill.setColor(getContext().getColor(R.color.fd_edge));
+                Rect view = px(layout.view);
+                int line = Math.max(1, dp(1));
+                canvas.drawRect(view.left - line, view.bottom, view.right + line, view.bottom + line, fill);
+                canvas.drawRect(view.left - line, view.top, view.left, view.bottom, fill);
+                canvas.drawRect(view.right, view.top, view.right + line, view.bottom, fill);
+            }
+            if (layout.strip != null) {
+                Rect box = px(layout.strip);
+                box.offset(0, Math.round(overdrag * density));
+                stripBackground.setBounds(box);
+                stripBackground.draw(canvas);
+            }
+        }
+
+        private boolean covers(MotionEvent event) {
+            return layout != null && layout.covers(event.getX() / density, event.getY() / density);
+        }
+
+        @Override
+        @SuppressLint("ClickableViewAccessibility")
+        public boolean onTouchEvent(MotionEvent event) {
+            return event.getActionMasked() != MotionEvent.ACTION_DOWN || covers(event);
+        }
+
+        @Override
+        public boolean onHoverEvent(MotionEvent event) {
+            return covers(event);
+        }
+
+        @Override
+        public boolean onGenericMotionEvent(MotionEvent event) {
+            return covers(event);
         }
     }
 }

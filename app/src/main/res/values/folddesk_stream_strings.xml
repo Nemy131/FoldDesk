@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Stream screen tools -->
+    <string name="fd_st_open">Open tools</string>
+    <string name="fd_st_close">Close tools</string>
+    <string name="fd_st_more">More</string>
+    <string name="fd_st_more_desc">More, PC and screen tools</string>
+    <string name="fd_st_keys">Show keys</string>
+    <string name="fd_st_kb_open">Open keyboard</string>
+    <string name="fd_st_kb_close">Close keyboard</string>
+    <string name="fd_st_composing">%1$s, composing %2$s</string>
+    <string name="fd_st_left_click">Left click</string>
+    <string name="fd_st_right_click">Right click</string>
+    <string name="fd_st_touch">Touch: %1$s</string>
+    <string name="fd_st_touch_changed">Touch mode changed: %1$s</string>
+    <string name="fd_st_quality_changed">Quality changed: %1$s</string>
+    <string name="fd_st_quality_fixed">Quality: set in Settings</string>
+    <string name="fd_st_zoom">Reset zoom</string>
+    <string name="fd_st_zoom_none">Reset zoom, not zoomed now</string>
+    <string name="fd_st_zoom_now">Reset zoom, now %1$.1f times</string>
+    <string name="fd_st_zoomed">Zoom %1$.1fx</string>
+    <string name="fd_st_refit">Refit screen</string>
+    <string name="fd_st_place">Tool position</string>
+    <string name="fd_st_connected">Connected</string>
+    <string name="fd_st_weak">Weak connection</string>
+    <string name="fd_st_busy">Reconnecting</string>
+    <string name="fd_st_mods_on">%1$s on</string>
+    <string name="fd_st_handle_desc">%1$s. %2$s, %3$s, %4$s</string>
+    <string name="fd_st_pad">Trackpad</string>
+    <string name="fd_st_pad_hint">Drag to move the pointer. Two fingers scroll.</string>
+    <string name="fd_st_place_phone">Applies to the folded screen only. Other screens are remembered separately.</string>
+    <string name="fd_st_place_fold">Applies to the unfolded screen only. Other screens are remembered separately.</string>
+    <string name="fd_st_place_tab">Applies to the tablet screen only. Other screens are remembered separately.</string>
+    <string name="fd_st_side">Side for the tools</string>
+    <string name="fd_st_side_fold">Side for the arrows and keyboard</string>
+    <string name="fd_st_side_tab">Side for the tools (opposite your pen hand)</string>
+    <string name="fd_st_level">Height</string>
+    <string name="fd_st_side_left">Left</string>
+    <string name="fd_st_side_right">Right</string>
+    <string name="fd_st_level_top">Top</string>
+    <string name="fd_st_level_mid">Normal</string>
+    <string name="fd_st_level_bottom">Bottom</string>
+    <string name="fd_st_selected">Selected</string>
+    <string name="fd_st_not_selected">Not selected</string>
+    <string name="fd_st_done">Done</string>
+    <string name="fd_st_off_title">Disconnect?</string>
+    <string name="fd_st_off_msg">Only this screen closes. Your programs stay open on the PC.</string>
+    <string name="fd_st_off_stay">Keep using</string>
+    <string name="fd_st_hint">Press and hold a button to see its name.</string>
+    <string name="fd_st_old_folded">This is the previous screen. Getting the folded screen</string>
+    <string name="fd_st_old_unfolded">This is the previous screen. Getting the unfolded screen</string>
+    <string name="fd_st_old_new">This is the previous screen. Getting a new one</string>
+    <string name="fd_st_wait_new">Press it after the new screen arrives.</string>
+</resources>
