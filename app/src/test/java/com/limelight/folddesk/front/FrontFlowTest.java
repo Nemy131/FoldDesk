@@ -14,6 +14,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.Looper;
 import android.view.View;
 import android.view.WindowManager;
@@ -26,6 +27,7 @@ import com.limelight.computers.ComputerManagerListener;
 import com.limelight.computers.ComputerManagerService;
 import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.nvstream.http.ComputerDetails.State;
+import com.limelight.nvstream.http.NvHTTP;
 import com.limelight.nvstream.http.PairingManager.PairState;
 import com.limelight.nvstream.jni.MoonBridge;
 
@@ -39,8 +41,10 @@ import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.GraphicsMode;
 import org.robolectric.util.ReflectionHelpers;
+import org.xmlpull.v1.XmlPullParserException;
 
 import java.io.IOException;
+import java.io.StringReader;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -67,6 +71,9 @@ public class FrontFlowTest {
         volatile boolean broken;
         volatile String error;
         volatile boolean polled;
+        /** 다시 물으라고 하면 상태를 지우고, 답은 시험이 나중에 준다. */
+        boolean forgets;
+        ComputerManagerListener listener;
 
         Manager(ComputerManagerService service) {
             service.super();
@@ -81,6 +88,7 @@ public class FrontFlowTest {
         @Override
         public void startPolling(ComputerManagerListener listener) {
             polled = true;
+            this.listener = listener;
             for (ComputerDetails pc : pcs) {
                 listener.notifyComputerUpdated(pc);
             }
@@ -90,7 +98,11 @@ public class FrontFlowTest {
         public void stopPolling() { }
 
         @Override
-        public void invalidateStateForComputer(String uuid) { }
+        public void invalidateStateForComputer(String uuid) {
+            if (forgets) {
+                getComputer(uuid).state = State.UNKNOWN;
+            }
+        }
 
         @Override
         public ComputerDetails getComputer(String uuid) {
@@ -308,6 +320,136 @@ public class FrontFlowTest {
         assertEquals("pc-2", FrontPrefs.lastPc(context));
     }
 
+    /** 응답 없음 안내에서 "다시 시도"를 눌러 첫 화면으로 가는 Intent를 얻는다. */
+    private Intent tryAgain() {
+        GameFailure.start(game("pc-2", 5, "Steam"), "Steam", REQUEST, 0, MoonBridge.ML_TEST_RESULT_INCONCLUSIVE,
+                "timeout", null);
+        StatusActivity guide = guide();
+        idle(1000);
+        guide.findViewById(R.id.ff_primary).performClick();
+        Intent again = next();
+        assertOpens(PcView.class, again);
+        return again;
+    }
+
+    /** 다시 물은 PC가 답하면 그 PC의 그 앱으로 한 번만 연결되는지 본다. */
+    private void assertConnectsOnce(ComputerDetails pc) {
+        assertNull("답이 오기 전에는 연결하지 않는다", next());
+        for (int i = 0; i < 3; i++) {
+            pc.state = State.ONLINE;
+            for (ComputerDetails each : manager.pcs) {
+                manager.listener.notifyComputerUpdated(each);
+            }
+            idle(100);
+        }
+        Intent game = next();
+        assertOpens(Game.class, game);
+        assertEquals("pc-2", game.getStringExtra(Game.EXTRA_PC_UUID));
+        assertEquals(5, game.getIntExtra(Game.EXTRA_APP_ID, 0));
+        assertEquals("Steam", game.getStringExtra(Game.EXTRA_APP_NAME));
+        assertEquals("pc-2", FrontPrefs.lastPc(context));
+        idle(20_000);
+        assertNull(next());
+    }
+
+    @Test
+    public void tryAgainReusesTheOpenHomeScreen() throws Exception {
+        add("pc-1", "ONE", State.ONLINE, PairState.PAIRED);
+        ComputerDetails pc = add("pc-2", "TWO", State.ONLINE, PairState.PAIRED);
+        FrontPrefs.setLastPc(context, "pc-1");
+        ActivityController<PcView> home = home(LAUNCHER);
+        idle(1000);
+        assertNull(next());
+        home.pause().stop();
+
+        Intent again = tryAgain();
+        manager.forgets = true;
+        home.restart().start().newIntent(again).resume();
+        idle(0);
+        assertConnectsOnce(pc);
+        // 원격 화면에 갔다가 돌아와도 다시 연결하지 않는다
+        home.pause().stop().restart().start().resume();
+        idle(1000);
+        assertNull(next());
+    }
+
+    @Test
+    public void tryAgainWorksInARestoredHomeScreen() throws Exception {
+        add("pc-1", "ONE", State.ONLINE, PairState.PAIRED);
+        ComputerDetails pc = add("pc-2", "TWO", State.ONLINE, PairState.PAIRED);
+        FrontPrefs.setLastPc(context, "pc-1");
+        FrontPrefs.main(context).edit().putBoolean(FrontPrefs.AUTO_CONNECT, true).commit();
+        Intent again = tryAgain();
+        manager.forgets = true;
+        Bundle state = new Bundle();
+        ActivityController<PcView> home = Robolectric.buildActivity(PcView.class, LAUNCHER)
+                .create(state).start().restoreInstanceState(state).postCreate(state).newIntent(again).resume().visible();
+        waitUntil("PC 목록", () -> manager.polled);
+        idle(0);
+        assertConnectsOnce(pc);
+        assertFalse(((HomeActivity) home.get()).isWaiting());
+    }
+
+    // ---- PC가 답했지만 내용이 잘못된 경우 ----
+
+    private static String parseError(String response) {
+        try {
+            ReflectionHelpers.callStaticMethod(NvHTTP.class, "getXmlString",
+                    ReflectionHelpers.ClassParameter.from(String.class, response),
+                    ReflectionHelpers.ClassParameter.from(String.class, "appversion"),
+                    ReflectionHelpers.ClassParameter.from(boolean.class, true));
+        } catch (Exception e) {
+            Throwable error = e;
+            while (!(error instanceof XmlPullParserException) && error.getCause() != null) {
+                error = error.getCause();
+            }
+            assertTrue(error.toString(), error instanceof XmlPullParserException);
+            return error.getMessage();
+        }
+        throw new AssertionError("오류가 나지 않음: " + response);
+    }
+
+    @Test
+    public void brokenAnswersAreStillAnswers() throws Exception {
+        List<String> messages = new ArrayList<>();
+        // NvHTTP가 실제로 만드는 문장
+        for (String response : new String[]{"<root status_code=\"200\"></root>", "<root></root>",
+                "<root status_code=\"x\"></root>", "<html></html>", "<timeout></timeout>", "",
+                "<root status_code=\"200\">" + "<a>".repeat(200),
+                // 여기부터는 문장을 XML 해석기가 만든다
+                "로그인이 필요합니다", "<root status_code=\"200\"><a></root>", "<root status_code=\"200\"><a",
+                "<root status_code=\"200\"><a>&none;</a></root>", "<!DOCTYPE html><html><br></html>"}) {
+            messages.add(parseError(response));
+        }
+        try {
+            NvHTTP.getAppListByReader(new StringReader("<root status_code=\"200\"><App><ID>x</ID></App></root>"));
+        } catch (XmlPullParserException e) {
+            messages.add(e.getMessage());
+        }
+        assertEquals(13, messages.size());
+        // getHttpsUrl은 해석 오류를 IOException으로 감싼다
+        messages.add(new IOException(new XmlPullParserException("Malformed HttpsPort field: x")).getMessage());
+        messages.add("Malformed server version field: 7");
+        messages.add("HTTP response body too large: 99999999");
+        messages.add("HTTP response body exceeded maximum size");
+        // 404는 주소만 적혀 온다
+        messages.add("http://192.168.0.24:47989/serverinfo?uniqueid=0&uuid=0");
+        messages.add("https://timeout.example:47984/launch?uniqueid=0");
+        List<String> wrong = new ArrayList<>();
+        for (String message : messages) {
+            Failure.Kind kind = Failure.ofStage(REQUEST, 0, message, false);
+            if (kind != Failure.Kind.NO_START) {
+                wrong.add(kind + ": " + message);
+            }
+        }
+        assertEquals(new ArrayList<>(), wrong);
+        // 통신 오류는 주소가 들어 있어도 그대로 나눈다
+        assertEquals(Failure.Kind.UNSURE, Failure.ofStage(REQUEST, 0,
+                "unexpected end of stream on http://192.168.0.24:47989/...", false));
+        assertEquals(Failure.Kind.OFFLINE, Failure.ofStage(REQUEST, 0,
+                "Failed to connect to certificate.example/192.168.0.24:47989", false));
+    }
+
     @Test
     public void unsentTextIsKeptOutOfPicturesOnOldAndroid() {
         ReflectionHelpers.setStaticField(Build.VERSION.class, "SDK_INT", 32);
@@ -392,15 +534,16 @@ public class FrontFlowTest {
         add("pc-1", "PC", State.UNKNOWN, PairState.NOT_PAIRED);
         ActivityController<PairActivity> pair = Robolectric.buildActivity(PairActivity.class,
                 PairActivity.intent(context, "pc-1")).setup();
-        idle(5000);
+        idle(11_000);
         pair.pause().stop();
         idle(30_000);
         assertNull(next());
         assertFalse(pair.get().isFinishing());
+        // 돌아오면 새로 묻기 시작하므로 12초를 새로 준다
         pair.start().resume();
-        idle(5000);
+        idle(11_500);
         assertNull(next());
-        idle(3000);
+        idle(1000);
         assertEquals(Failure.Kind.OFFLINE.name(), next().getStringExtra(StatusActivity.EXTRA_KIND));
     }
 

@@ -57,13 +57,31 @@ public final class Failure {
         }
         int request = MoonBridge.ML_PORT_FLAG_TCP_47984 | MoonBridge.ML_PORT_FLAG_TCP_47989;
         if (portFlags == request && errorCode == 0) {
-            return isUnreachable(message) ? Kind.OFFLINE : isAnswer(message) ? Kind.NO_START : Kind.UNSURE;
+            return isBrokenAnswer(message) ? Kind.NO_START : isUnreachable(message) ? Kind.OFFLINE
+                    : isCertificateError(message) ? Kind.NO_START : Kind.UNSURE;
         }
         return Kind.NO_START;
     }
 
+    /**
+     * PC의 답을 받았지만 읽을 수 없을 때 NvHTTP가 내는 문장.
+     * PC가 보낸 낱말이나 주소가 섞여 있으므로 다른 문장보다 먼저 본다.
+     */
+    private static boolean isBrokenAnswer(String message) {
+        return message != null && (message.startsWith("Missing mandatory field in host response")
+                || message.startsWith("Missing status_code attribute")
+                || message.startsWith("Malformed ")
+                || message.startsWith("HTTP response body ")
+                // XML 해석기의 문장은 정해져 있지 않지만, 예외가 읽던 자리를 늘 이렇게 붙인다
+                || message.contains("(position:")
+                // 해석 오류를 IOException으로 감싼 것
+                || message.startsWith("org.xmlpull.v1.XmlPullParserException")
+                // 404(FileNotFoundException)는 요청한 주소만 적혀 온다
+                || message.startsWith("http://") || message.startsWith("https://"));
+    }
+
     /** 인증서를 받아야 날 수 있는 오류. PC가 답한 것이다. */
-    private static boolean isAnswer(String message) {
+    private static boolean isCertificateError(String message) {
         return message != null && message.toLowerCase(java.util.Locale.ROOT).contains("certificate");
     }
 

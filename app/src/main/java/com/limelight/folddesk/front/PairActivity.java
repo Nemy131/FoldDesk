@@ -4,7 +4,6 @@ import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.SystemClock;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextUtils;
@@ -63,8 +62,6 @@ public final class PairActivity extends FrontActivity {
     private boolean fresh, foreground, polling, adding, pairing;
     private volatile boolean freezeUpdates;
     private String wanted, pin;
-    /** 고른 PC의 답을 기다릴 시간 가운데 남은 것. 화면이 꺼져 있거나 다른 앱에 가 있는 동안은 세지 않는다. */
-    private long waitLeft = ANSWER_WAIT_MS, waitFrom;
     /** 이 화면이 앞에 없을 때 나온 결과. 돌아오면 보여 준다. */
     private Runnable held;
     private String address = "", addressError;
@@ -115,8 +112,8 @@ public final class PairActivity extends FrontActivity {
             return;
         }
         if (wanted != null) {
-            waitFrom = SystemClock.uptimeMillis();
-            handler.postDelayed(giveUp, waitLeft);
+            // 돌아올 때마다 새로 묻기 시작하므로 기다리는 시간도 새로 준다
+            handler.postDelayed(giveUp, ANSWER_WAIT_MS);
         }
         startPolling();
     }
@@ -125,10 +122,7 @@ public final class PairActivity extends FrontActivity {
     protected void onPause() {
         super.onPause();
         foreground = false;
-        if (wanted != null) {
-            handler.removeCallbacks(giveUp);
-            waitLeft = Math.max(0, waitLeft - (SystemClock.uptimeMillis() - waitFrom));
-        }
+        handler.removeCallbacks(giveUp);
         stopPolling();
     }
 
